@@ -20,7 +20,6 @@ sites/
 replica/
 scratch/
 shots*/
-*.png
 *.log
 tests/
 coverage/

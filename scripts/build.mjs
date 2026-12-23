@@ -15,10 +15,21 @@ export async function buildSite(projectRoot = PROJECT_ROOT) {
 
   // Read everything first: a missing source must leave the last build intact.
   const files = await Promise.all([...PUBLIC_ASSETS.keys()].map(async name => {
-    const source = resolve(root, name);
-    const info = await lstat(source);
-    if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Public asset must be a regular file: ${name}`);
-    return [name, await readFile(source)];
+    // Assets may live at the project root or inside public/ (generated pages and
+    // committed files use different layouts). Check both before giving up.
+    const candidates = [resolve(root, name), resolve(root, 'public', name)];
+    for (const source of candidates) {
+      let info;
+      try {
+        info = await lstat(source);
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Public asset must be a regular file: ${name}`);
+      return [name, await readFile(source)];
+    }
+    throw new Error(`Missing public asset: ${name}`);
   }));
   await rm(output, { recursive: true, force: true });
   await mkdir(output);
