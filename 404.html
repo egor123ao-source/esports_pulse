@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,follow">
+<meta property="og:title" content="404 — Esports Pulse">
+<meta property="og:description" content="Такой страницы нет. Матчи, расписание и новости киберспорта — на главной Esports Pulse.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://esports-pulse-news.vercel.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Esports Pulse — новости и матчи киберспорта">
+<link rel="canonical" href="https://esports-pulse-news.vercel.app/404.html">
+<meta property="og:url" content="https://esports-pulse-news.vercel.app/404.html">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:site_name" content="Esports Pulse">
+<meta name="theme-color" content="#0e1012">
+<title>404 — Esports Pulse</title>
+<script>
+/* Тема до отрисовки — как в theme.js, иначе вспышка чужого фона */
+(function () {
+  var raw = null, saved = null;
+  try { raw = localStorage.getItem('th'); saved = JSON.parse(raw); } catch (e) { saved = raw; }
+  var t = saved === 'light' || saved === 'dark' ? saved : 'dark';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<style>
+  :root {
+    --bg: #0e1012; --tx: #e8eaec; --mut: #98a2ab; --line: rgba(255,255,255,.13);
+    --accent: #56d189; --on-accent: #0b1a10; --pad: #e9ebed; --cut: #0e1012;
+    --glow: rgba(86, 209, 137, .08); --shadow-rgb: 0, 0, 0;
+    --font: "IBM Plex Sans", system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  [data-theme="light"] {
+    --bg: #f4f5f4; --tx: #17191b; --mut: #5a646d; --line: rgba(20,22,24,.15);
+    --accent: #1c7c4a; --on-accent: #f4f5f4; --pad: #23272b; --cut: #f4f5f4;
+    --glow: rgba(28, 124, 74, .07); --shadow-rgb: 20, 22, 24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { color-scheme: dark; }
+  [data-theme="light"] { color-scheme: light; }
+  body {
+    min-height: 100svh; background: var(--bg); color: var(--tx); font-family: var(--font);
+    display: grid; place-items: center; padding: 24px;
+    transition: background .45s ease, color .45s ease;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(62% 46% at 50% 36%, var(--glow), transparent 70%);
+  }
+  .ep404 { position: relative; max-width: 560px; width: 100%; text-align: center; }
+
+  /* ---------- Сцена ---------- */
+  .ep404-stage { display: flex; flex-direction: column; align-items: center; perspective: 900px; }
+  .ep404-bob { animation: ep404-bob 6.4s ease-in-out infinite; }
+  .ep404-svg { width: clamp(212px, 58vw, 308px); height: auto; display: block; overflow: visible;
+               animation: ep404-spin 6.4s cubic-bezier(.58,.03,.34,1) infinite; }
+  .ep404-shadow {
+    width: clamp(150px, 42vw, 218px); height: 12px; margin-top: 10px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(var(--shadow-rgb), .30), transparent 72%);
+    animation: ep404-shadow 6.4s ease-in-out infinite;
+  }
+  @keyframes ep404-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+  @keyframes ep404-spin {
+    0% { transform: rotateY(0deg) scale(1); }
+    30% { transform: rotateY(360deg) scale(1); }
+    36% { transform: rotateY(360deg) scale(1.05); }   /* лёгкий «импульс» удара */
+    44% { transform: rotateY(360deg) scale(1); }
+    100% { transform: rotateY(360deg) scale(1); }
+  }
+  @keyframes ep404-shadow {
+    0%, 100% { transform: scaleX(1); opacity: .9; }
+    50% { transform: scaleX(.76); opacity: .55; }
+    52% { transform: scaleX(.66); opacity: .4; }
+    58% { transform: scaleX(.8); opacity: .6; }
+  }
+
+  /* ---------- Осколки ---------- */
+  .ep404-svg .frag { transform-box: fill-box; transform-origin: 50% 50%;
+                     animation: ep404-frag 6.4s linear infinite; }
+  @keyframes ep404-frag {
+    0%, 36% { transform: translate(0, 0) rotate(0deg); animation-timing-function: cubic-bezier(.12,.82,.32,1); }
+    46% { transform: translate(var(--dx), var(--dy)) rotate(var(--rz)); animation-timing-function: ease-in-out; }
+    58% { transform: translate(calc(var(--dx) * 1.3), calc(var(--dy) * 1.3 - 10px)) rotate(calc(var(--rz) * 1.55));
+           animation-timing-function: cubic-bezier(.55,0,.18,1); }
+    90% { transform: translate(0, 0) rotate(0deg); }
+    100% { transform: translate(0, 0) rotate(0deg); }
+  }
+  .ep404-svg rect, .ep404-svg path, .ep404-svg circle { fill: var(--pad); transition: fill .45s ease; }
+  .ep404-svg .cut { fill: var(--cut); }
+  .ep404-svg .acc { fill: var(--accent); }
+
+  /* ---------- Текст ---------- */
+  .ep404-kicker { margin-top: 30px; font-size: .74rem; font-weight: 600; letter-spacing: .24em;
+                  text-transform: uppercase; color: var(--mut); }
+  .ep404-kicker b { color: var(--accent); font-weight: 700; }
+  .ep404 h1 { margin-top: 10px; font-size: clamp(1.5rem, 4.6vw, 2.3rem); font-weight: 700; letter-spacing: -.01em; }
+  .ep404-sub { margin: 12px auto 0; max-width: 42ch; color: var(--mut); font-size: .96rem; line-height: 1.55; }
+  .ep404-actions { margin-top: 28px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .ep-btn {
+    display: inline-flex; align-items: center; gap: .5rem; padding: .74rem 1.3rem; border-radius: 10px;
+    font: 600 .95rem var(--font); text-decoration: none; border: 1px solid transparent; cursor: pointer;
+    transition: transform .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease, color .45s ease;
+  }
+  .ep-btn:active { transform: translateY(1px) scale(.98); }
+  .ep-btn-solid { background: var(--accent); color: var(--on-accent); box-shadow: 0 8px 22px -8px var(--accent); }
+  .ep-btn-solid:hover { transform: translateY(-2px); }
+  .ep-btn-ghost { border-color: var(--line); color: var(--tx); background: transparent; }
+  .ep-btn-ghost:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); transform: translateY(-2px); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ep404-svg, .ep404-bob, .ep404-shadow, .ep404-svg .frag { animation: none; }
+  }
+</style>
+</head>
+<body>
+<main class="ep404">
+  <div class="ep404-stage">
+    <div class="ep404-bob">
+      <svg class="ep404-svg" viewBox="0 0 220 150" role="img" aria-label="Геймпад разбивается на части и собирается обратно">
+        <!-- бамперы (за корпусом) -->
+        <g class="frag" style="--dx:-26px;--dy:-46px;--rz:-170deg"><rect x="56" y="31" width="40" height="13" rx="6.5"/></g>
+        <g class="frag" style="--dx:26px;--dy:-46px;--rz:170deg"><rect x="124" y="31" width="40" height="13" rx="6.5"/></g>
+        <!-- корпус: левая половина с хватом -->
+        <g class="frag" style="--dx:-40px;--dy:-12px;--rz:-38deg">
+          <path d="M110 40 H69 A27 27 0 0 0 42 67 V73 A27 27 0 0 0 69 100 H110 Z"/>
+          <rect x="40" y="70" width="36" height="56" rx="18" transform="rotate(12 58 98)"/>
+        </g>
+        <!-- корпус: правая половина с хватом -->
+        <g class="frag" style="--dx:40px;--dy:-8px;--rz:44deg">
+          <path d="M110 40 H151 A27 27 0 0 1 178 67 V73 A27 27 0 0 1 151 100 H110 Z"/>
+          <rect x="144" y="70" width="36" height="56" rx="18" transform="rotate(-12 162 98)"/>
+        </g>
+        <!-- левый стик -->
+        <g class="frag" style="--dx:-18px;--dy:-52px;--rz:140deg">
+          <circle cx="78" cy="63" r="13"/><circle class="cut" cx="78" cy="63" r="6"/>
+        </g>
+        <!-- правый стик -->
+        <g class="frag" style="--dx:24px;--dy:44px;--rz:-150deg">
+          <circle cx="117" cy="86" r="11"/><circle class="cut" cx="117" cy="86" r="5"/>
+        </g>
+        <!-- крестовина (вырезы) -->
+        <g class="frag" style="--dx:-34px;--dy:38px;--rz:100deg">
+          <rect class="cut" x="74" y="79" width="8" height="20" rx="2.5"/>
+          <rect class="cut" x="68" y="85" width="20" height="8" rx="2.5"/>
+        </g>
+        <!-- кнопки ABXY -->
+        <g class="frag" style="--dx:40px;--dy:-46px;--rz:-120deg">
+          <circle class="acc" cx="142" cy="51.5" r="5.5"/><circle class="acc" cx="153.5" cy="63" r="5.5"/>
+          <circle class="acc" cx="142" cy="74.5" r="5.5"/><circle class="acc" cx="130.5" cy="63" r="5.5"/>
+        </g>
+        <!-- центральная кнопка -->
+        <g class="frag" style="--dx:4px;--dy:-64px;--rz:230deg">
+          <circle class="cut" cx="110" cy="53" r="8"/><circle class="acc" cx="110" cy="53" r="3.5"/>
+        </g>
+      </svg>
+    </div>
+    <div class="ep404-shadow" aria-hidden="true"></div>
+  </div>
+
+  <p class="ep404-kicker">Error <b id="ep404-code">404</b></p>
+  <h1 id="ep404-title">Страница не найдена</h1>
+  <p class="ep404-sub" id="ep404-sub">Возможно, страница была перемещена или её не существовало. Попробуйте перезагрузить или вернитесь на главную.</p>
+  <div class="ep404-actions">
+    <a class="ep-btn ep-btn-ghost" id="ep404-retry" href="">Повторить попытку</a>
+    <a class="ep-btn ep-btn-solid" id="ep404-home" href="/">На главную</a>
+  </div>
+</main>
+<script>
+(function () {
+  var root = document.documentElement;
+  var title = document.getElementById('ep404-title');
+  var sub = document.getElementById('ep404-sub');
+  var code = document.getElementById('ep404-code');
+  var retry = document.getElementById('ep404-retry');
+  var home = document.getElementById('ep404-home');
+  var metaTheme = document.querySelector('meta[name="theme-color"]');
+
+  function paintTheme(t) {
+    root.dataset.theme = t;
+    if (metaTheme) metaTheme.setAttribute('content', t === 'light' ? '#f4f5f4' : '#0e1012');
+  }
+  /* Тема синхронизируется с вкладками, как на сайте */
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'th') return;
+    var s = null; try { s = JSON.parse(e.newValue); } catch (err) { s = e.newValue; }
+    if (s === 'light' || s === 'dark') paintTheme(s);
+  });
+
+  function paint() {
+    var on = navigator.onLine !== false;
+    if (on) {
+      code.textContent = '404';
+      title.textContent = 'Страница не найдена';
+      sub.textContent = 'Возможно, страница была перемещена или её не существовало. Попробуйте перезагрузить или вернитесь на главную.';
+      retry.className = 'ep-btn ep-btn-ghost';
+      retry.textContent = 'Повторить попытку';
+      home.className = 'ep-btn ep-btn-solid';
+    } else {
+      code.textContent = 'Нет сети';
+      title.textContent = 'Нет подключения к интернету';
+      sub.textContent = 'Проверьте Wi-Fi или мобильную сеть и повторите попытку — страница загрузится, как только появится соединение.';
+      retry.className = 'ep-btn ep-btn-solid';
+      retry.textContent = 'Повторить попытку';
+      home.className = 'ep-btn ep-btn-ghost';
+    }
+  }
+  /* Сеть появилась — мягко перезагружаем целевую страницу */
+  window.addEventListener('online', function () {
+    paint();
+    sub.textContent = 'Соединение восстановлено — загружаем страницу…';
+    setTimeout(function () { location.reload(); }, 800);
+  });
+  window.addEventListener('offline', paint);
+  retry.addEventListener('click', function (e) {
+    if (navigator.onLine === false) { e.preventDefault(); paint(); }
+    /* когда сеть есть — href="" перезагрузит эту же страницу */
+  });
+  paint();
+})();
+</script>
+</body>
+</html>

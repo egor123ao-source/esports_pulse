@@ -31,7 +31,7 @@ test('production build contains every browser asset and excludes server files an
   }
   const html = await readFile(join(output, 'index.html'), 'utf8');
   for (const [, resource] of html.matchAll(/\b(?:src|href)="(\/[^"#?]*)"/g)) {
-    assert.ok(PUBLIC_ASSETS.has(resource.slice(1)), `Missing deployed resource: ${resource}`);
+    assert.ok(PUBLIC_ASSETS.has(resource === '/' ? 'index.html' : resource.slice(1)), `Missing deployed resource: ${resource}`);
   }
   for (const name of ['index.html', 'app.js', 'app-core.js', 'styles.css', 'manifest.webmanifest']) {
     assert.doesNotMatch(await readFile(join(output, name), 'utf8'), /https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i);
@@ -61,7 +61,8 @@ test('Vercel publishes the static output and retains direct entity routes', asyn
   const config = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(config.framework, null);
-  assert.equal(config.buildCommand, 'npm run build');
+  assert.ok(config.buildCommand.includes('npm run build'), 'buildCommand must build the static site');
+  assert.ok(config.buildCommand.includes('bundle-api'), 'buildCommand must bundle the API function');
   assert.equal(config.outputDirectory, 'dist');
   assert.equal(pkg.scripts.build, 'node scripts/build.mjs');
   assert.ok(!config.buildCommand.includes('start'));

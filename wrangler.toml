@@ -2,6 +2,12 @@ name = "esports-pulse-api"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
+[[d1_databases]]
+binding = "ACCOUNTS"
+database_name = "esports-pulse-accounts"
+database_id = "a87e8a80-361f-457d-b92e-1a7916caede9"
+migrations_dir = "migrations"
+
 # перевод новостей (Workers AI)
 [ai]
 binding = "AI"

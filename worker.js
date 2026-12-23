@@ -1,3 +1,5 @@
+import { accountStorage } from './account-store.js';
+import { isEsportsArticle, tournamentMatchDates, tournamentStatus } from './editorial-data.js';
 // Cloudflare Worker: прокси PandaScore + Liquipedia + RSS новостей.
 // Секреты: PANDASCORE_TOKEN, ALLOWED_ORIGIN, LP_USER_AGENT
 const PS = 'https://api.pandascore.co';
@@ -11,10 +13,17 @@ const GAME_SLUGS = new Set(TG.map(([slug]) => slug));
 const UPSTREAM_TIMEOUT_MS = 10000;
 const MAX_LIVE_PAGES = 5;
 // Источники новостей (RSS). Недоступные лента просто пропускается; добавляйте свои.
-const FEEDS = [['Dot Esports', 'https://dotesports.com/feed', 'en'], ['Dexerto', 'https://www.dexerto.com/feed/', 'en'], ['Esports Insider', 'https://esportsinsider.com/feed', 'en'], ['HLTV', 'https://www.hltv.org/rss/news', 'en'], ['Cybersport.ru', 'https://www.cybersport.ru/rss', 'ru'], ['Sports.ru Киберспорт', 'https://cyber.sports.ru/rss/main.xml', 'ru']];
+const FEEDS = [
+  ['Dexerto', 'https://www.dexerto.com/feed/category/esports/', 'en'],
+  ['Esports Insider', 'https://esportsinsider.com/feed', 'en'],
+  ['HLTV', 'https://www.hltv.org/rss/news', 'en'],
+  ['Чемп.Play', 'https://www.championat.com/rss/news/cybersport/esports/', 'ru'],
+];
 
 const memo = new Map();
 const inflight = new Map();
+// Истёкший кеш не храним и не отдаём за свежие данные: при ошибке апстрима
+// запрос должен падать с 502, а не молча отдавать протухшие данные.
 async function cached(k, ttl, fn, shouldCache = () => true) {
   const h = memo.get(k);
   if (h && h.t > Date.now()) return h.v;
@@ -31,8 +40,8 @@ async function cached(k, ttl, fn, shouldCache = () => true) {
 // Агрегаты объединяют одновременные вызовы, но не продлевают TTL закешированных частей.
 const coalesced = (k, fn) => cached(k, 0, fn, () => false);
 // Ограничиваем и получение ответа, и чтение тела; истёкший кеш не выдаём за свежие данные.
-async function upstream(url, options, label, format = 'json') {
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+async function upstream(url, options, label, format = 'json', timeout = UPSTREAM_TIMEOUT_MS) {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
   try {
     const r = await fetch(url, { ...options, signal: controller.signal });
     if (!r.ok) throw new Error(label + ' ' + r.status);
@@ -70,9 +79,11 @@ function scheduleParams(q) {
   };
   const range = from ? [iso(from), iso(to)] : [];
   if (range.length && range[0] > range[1]) throw badRequest('from must not be after to');
-  return { game, page, range };
+  const kind = q('kind');
+  if (kind && !['up', 'past'].includes(kind)) throw badRequest('Unknown schedule kind');
+  return { game, page, range, kind };
 }
-async function schedule({ game, page, range }, env) {
+async function schedule({ game, page, range, kind }, env) {
   const query = new URLSearchParams({ per_page: '24', page: String(page) });
   if (range.length) query.set('range[begin_at]', range.join(','));
   const get = async (endpoint, sort) => {
@@ -81,19 +92,24 @@ async function schedule({ game, page, range }, env) {
     if (!Array.isArray(data)) throw new Error('PandaScore: invalid matches response');
     return { items: data.map(mm), more: hasNextPage(headers, page, 24, data.length) };
   };
-  const [up, past] = await Promise.all([get('upcoming', 'begin_at'), get('past', '-begin_at')]);
+  const empty = { items: [], more: false };
+  const [up, past] = await Promise.all([kind === 'past' ? empty : get('upcoming', 'begin_at'), kind === 'up' ? empty : get('past', '-begin_at')]);
   return { up: up.items, past: past.items, more: { up: up.more, past: past.more }, updatedAt: new Date().toISOString() };
 }
 async function tournaments(games, env) {
   const selected = games.length ? TG.filter(([slug]) => games.includes(slug)) : TG;
-  const jobs = selected.flatMap(([slug, game]) => [['running', 'run', 'per_page=12'], ['upcoming', 'up', 'per_page=8&sort=begin_at']].map(([ep, s, qs]) => cached(`trb:${slug}:${ep}`, 600, async () => {
+  const jobs = selected.flatMap(([slug, game]) => [['running', 'run', 'per_page=12&sort=-begin_at'], ['upcoming', 'up', 'per_page=8&sort=begin_at']].map(([ep, s, qs]) => cached(`trb:${slug}:${ep}`, 600, async () => {
     const data = await ps(`/${slug}/tournaments/${ep}?${qs}`, env);
     if (!Array.isArray(data)) throw new Error('PandaScore: invalid tournaments response');
-    return { items: data.map(t => ({ id: t.id, name: [t.league?.name, t.serie?.full_name, t.name].filter(Boolean).join(', '), game, slug, b: t.begin_at, e: t.end_at, pp: t.prizepool || null, s })), updatedAt: new Date().toISOString() };
+    return { items: data.map(t => ({ id: t.id, name: [t.league?.name, t.serie?.full_name, t.name].filter(Boolean).join(', '), game, slug, b: t.begin_at, e: t.end_at, pp: t.prizepool || null, s, ...tournamentMatchDates(t.matches) })), updatedAt: new Date().toISOString() };
   })));
   const results = await Promise.allSettled(jobs), successes = results.filter(r => r.status === 'fulfilled');
   if (!successes.length) throw new Error('PandaScore: tournaments unavailable');
-  return { items: successes.flatMap(r => r.value.items), partial: successes.length !== results.length,
+  const items = new Map();
+  for (const { value } of successes) for (const item of value.items) {
+    if (!items.has(item.id)) items.set(item.id, { ...item, s: tournamentStatus(item) });
+  }
+  return { items: [...items.values()], partial: successes.length !== results.length,
     updatedAt: successes.map(r => r.value.updatedAt).sort()[0] };
 }
 
@@ -110,9 +126,25 @@ const mm = m => ({
   a: tm(m, 0)?.name || 'TBD', b: tm(m, 1)?.name || 'TBD', x: sc(m, tm(m, 0)), y: sc(m, tm(m, 1)),
   aId: tm(m, 0)?.id ?? null, bId: tm(m, 1)?.id ?? null,
   aImg: tm(m, 0)?.image_url || null, bImg: tm(m, 1)?.image_url || null,
-  t: m.begin_at || m.scheduled_at, win: m.winner?.name || null,
+  t: m.begin_at || m.scheduled_at, end: m.end_at || null, win: m.winner?.name || null,
   stream: (m.streams_list?.find(s => s.main) || m.streams_list?.[0])?.raw_url || null,
 });
+
+// Страница матча: карточка, серия по картам и составы команд.
+// Составы берём по id команд из объекта матча — команда на PandaScore всегда содержит players.
+async function matchDetail(id, game, env) {
+  const pre = game ? '/' + game : '';
+  const m = await cached(`mdata:${pre}:${id}`, 60, async () => {
+    const data = await ps(`${pre}/matches/${id}`, env);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('PandaScore: invalid match response');
+    return data;
+  });
+  const series = (Array.isArray(m.games) ? m.games : []).map((gm, i) => ({ n: i + 1, type: gm.map?.name || gm.name || null, winner: gm.winner?.name || null }));
+  const ids = [...new Set((m.opponents || []).map(o => o.opponent?.id).filter(tid => Number.isInteger(tid)))];
+  const teams = await Promise.all(ids.map(tid => cached(`tmr:${tid}`, 300, () => ps(`/teams/${tid}`, env)).catch(() => null)));
+  const rosters = teams.filter(Boolean).map(t => ({ team: t.name || '', players: (t.players || []).map(p => ({ name: p.name, role: p.role || '', img: p.image_url || null })) }));
+  return { match: mm(m), series, rosters, updatedAt: new Date().toISOString() };
+}
 
 async function wiki(name, g, env) {
   const wk = (G[g] || G.csgo)[1];
@@ -140,11 +172,16 @@ async function player(name, game, team, env) {
   if (av && g === 'csgo') rows = [['Рейтинг', f(av.hltv_game_rating)], ['K/D', f(av.deaths ? av.kills / av.deaths : null)], ['ADR', f(av.adr, 1)], ['Хедшоты, %', f(av.kills ? av.headshots / av.kills * 100 : null, 0)], ['KAST, %', f(av.kast <= 1 ? av.kast * 100 : av.kast, 0)], ['Карт', cn.games_played ?? '—']];
   else if (av) rows = Object.entries(av).filter(([, v]) => typeof v === 'number').slice(0, 6).map(([k, v]) => [k.replace(/_/g, ' '), f(v, 1)]);
   const tid = p.current_team?.id;
+  const played = ms.filter(m => m.winner_id);
+  const wins = played.filter(m => m.winner_id === tid).length;
+  const form = tid && played.length ? `${wins}–${played.length - wins}` : null;
+  const faceit = await faceitProfile(p, env);
   return {
     name: p.name, game: g, gameName: (G[g] || [g])[0], nat: p.nationality || '', img: p.image_url || null, lp: w.page,
     real: w.real || [p.first_name, p.last_name].filter(Boolean).join(' '),
     team: p.current_team?.name || w.team || '', role: w.role || p.role || '',
     stats: rows && rows.length ? rows : null,
+    form, weapons: topWeapons(st), faceit,
     history: ms.map(m => {
       const i = m.opponents?.findIndex(o => o.opponent?.id === tid) ?? -1, a = tm(m, 0), b = tm(m, 1);
       return i < 0 ? { d: m.begin_at, o: `${a?.name || 'TBD'} vs ${b?.name || 'TBD'}`, e: ev(m), sc: `${sc(m, a)}:${sc(m, b)}`, w: null }
@@ -152,6 +189,44 @@ async function player(name, game, team, env) {
     }),
   };
 }
+
+// Оружие: берём, если источник его отдаёт (PandaScore обычно нет — блок просто скрыт)
+function topWeapons(st) {
+  const src = st?.weapon_stats || st?.weapons;
+  if (!src) return null;
+  const arr = Array.isArray(src)
+    ? src.map(x => ({ name: x.weapon || x.name, pct: Number(x.percent ?? x.usage ?? x.rounds) }))
+    : Object.entries(src).map(([name, v]) => ({ name, pct: Number(typeof v === 'object' ? (v.percent ?? v.rounds) : v) }));
+  const items = arr.filter(x => x.name && Number.isFinite(x.pct) && x.pct > 0);
+  if (!items.length) return null;
+  const max = Math.max(...items.map(x => x.pct));
+  return items.sort((a, b) => b.pct - a.pct).slice(0, 5)
+    .map(x => ({ name: String(x.name), pct: Math.max(4, Math.round(x.pct / max * 100)) }));
+}
+
+// FACEIT: без API-ключа отдаём только ссылку-поиск; с ключом FACEIT_CLIENT_ID/SECRET — уровень и ELO
+async function faceitProfile(p, env) {
+  const nick = p.gamer_tag || p.name || '';
+  const search = `https://www.faceit.com/ru/players?q=${encodeURIComponent(nick)}`;
+  if (!nick || !env.FACEIT_CLIENT_ID || !env.FACEIT_CLIENT_SECRET) return { nick, url: search, ok: false };
+  try {
+    const tok = await cached('faceit:token', 900, async () => {
+      const r = await fetch('https://open.faceit.com/data/v4/token', {
+        method: 'POST',
+        headers: { 'Authorization': 'Basic ' + btoa(`${env.FACEIT_CLIENT_ID}:${env.FACEIT_CLIENT_SECRET}`), 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=client_credentials',
+      });
+      if (!r.ok) throw new Error('faceit token ' + r.status);
+      return (await r.json()).access_token;
+    });
+    const r = await fetch(`https://open.faceit.com/data/v4/players?nickname=${encodeURIComponent(nick)}`, { headers: { Authorization: `Bearer ${tok}` } });
+    if (!r.ok) return { nick, url: search, ok: false };
+    const pl = await r.json();
+    const cs = pl.games?.[g2faceit(p)] || null;
+    return { nick: pl.nickname || nick, url: `https://www.faceit.com/ru/players/${encodeURIComponent(pl.nickname || nick)}`, ok: true, level: cs?.skill_level || null, elo: cs?.faceit_elo || null };
+  } catch { return { nick, url: search, ok: false }; }
+}
+function g2faceit(p) { const s = (p.current_videogame?.slug || '').toLowerCase(); return s === 'csgo' || s === 'cs2' ? 'cs2' : s; }
 
 // g = '' значит «все игры»; team = поиск команд по названию
 async function roster(g, page, team, env) {
@@ -220,21 +295,91 @@ async function search(text, game, env) {
   return [...seen.values()].map(c => ({ c, r: sc(c) })).filter(x => x.r.s > 0 && (!game || !x.c.game || x.c.game === game))
     .sort((a, b) => (b.r.all - a.r.all) || (b.r.s - a.r.s) || a.c.name.localeCompare(b.c.name)).slice(0, 40).map(x => x.c);
 }
+async function searchTeams(text, game, env) {
+  const all = text.toLowerCase().split(/[\s,]+/).filter(t => t.length > 1);
+  const toks = [...new Set(all.some(t => !STOP.has(t)) ? all.filter(t => !STOP.has(t)) : all)].slice(0, 3);
+  if (!toks.length) return [];
+  let fails = 0;
+  const pre = game ? '/' + game : '', e = encodeURIComponent;
+  const lists = await Promise.all(toks.map(t => ps(`${pre}/teams?search[name]=${e(t)}&per_page=15`, env).catch(() => (fails++, []))));
+  if (fails === toks.length) throw new Error('PandaScore недоступен');
+  const seen = new Map();
+  lists.flat().forEach(t => {
+    if (!t || !t.name) return;
+    const gm = vs(t.current_videogame?.slug) || game, k = `${gm}|${t.name}`.toLowerCase();
+    if (!seen.has(k)) seen.set(k, { name: t.name, game: gm, gn: t.current_videogame?.name || '', img: t.image_url || null });
+  });
+  const sc = c => {
+    const n = c.name.toLowerCase(); let s = 0, hit = 0;
+    for (const k of toks) { const a = n === k ? 3 : n.startsWith(k) ? 2 : n.includes(k) ? 1.5 : lev(n, k) <= (k.length >= 6 ? 2 : k.length >= 4 ? 1 : 0) ? 1.2 : 0; if (a) { s += a; hit++; } }
+    return { all: hit === toks.length, s };
+  };
+  return [...seen.values()].map(c => ({ c, r: sc(c) })).filter(x => x.r.s > 0 && (!game || !x.c.game || x.c.game === game))
+    .sort((a, b) => (b.r.all - a.r.all) || (b.r.s - a.r.s) || a.c.name.localeCompare(b.c.name)).slice(0, 40).map(x => x.c);
+}
+async function popular(game, env) {
+  const pre = game ? '/' + game : '';
+  const lists = await Promise.allSettled([
+    cached(`popup:${pre}`, 900, () => ps(`${pre}/matches/upcoming?per_page=100&sort=begin_at`, env)),
+    cached(`poplive:${pre}`, 300, () => ps(`${pre}/matches/running?per_page=50`, env)),
+  ]);
+  if (lists.every(r => r.status === 'rejected')) throw new Error('PandaScore недоступен');
+  const count = new Map();
+  for (const res of lists) {
+    if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
+    for (const m of res.value) {
+      const gm = vs(m.videogame?.slug) || game;
+      for (const op of m.opponents || []) {
+        const t = op.opponent;
+        if (!t || !t.name || t.name === 'TBD') continue;
+        const k = `${gm}|${t.name}`.toLowerCase();
+        const cur = count.get(k) || { name: t.name, game: gm, gn: m.videogame?.name || '', img: t.image_url || null, id: t.id ?? null, n: 0 };
+        cur.n += 1;
+        if (!cur.img && t.image_url) cur.img = t.image_url;
+        count.set(k, cur);
+      }
+    }
+  }
+  const teams = [...count.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)).slice(0, 10);
+  const rosterIds = teams.filter(t => t.id).slice(0, 5).map(t => t.id);
+  const rosters = await Promise.all(rosterIds.map(id => cached(`popr:${id}`, 900, () => ps(`/teams/${id}`, env)).catch(() => null)));
+  const seen = new Set(), players = [];
+  for (const r of rosters) {
+    if (!r || !Array.isArray(r.players)) continue;
+    for (const p of r.players) {
+      if (!p || !p.name || seen.has(p.name.toLowerCase())) continue;
+      seen.add(p.name.toLowerCase());
+      players.push({ name: p.name, team: r.name || '', role: p.role || '', img: p.image_url || null, game: vs(r.current_videogame?.slug) || game, gn: r.current_videogame?.name || '' });
+      if (players.length >= 10) break;
+    }
+    if (players.length >= 10) break;
+  }
+  return { teams: teams.map(({ n, ...t }) => t), players, updatedAt: new Date().toISOString() };
+}
 const dec = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&#8217;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
 async function feed([src, url, lang]) {
-  const { data: x } = await upstream(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EsportsPulse/1.0)', Accept: 'application/rss+xml, application/xml, text/xml' } }, src, 'text');
-  const tag = (s, t) => { const m = s.match(new RegExp('<' + t + '[^>]*>([\\s\\S]*?)</' + t + '>', 'i')); return m ? m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : ''; };
-  return [...x.matchAll(/<item[\s>][\s\S]*?<\/item>/gi)].slice(0, 12).map(([it]) => {
+  const { data: x } = await upstream(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EsportsPulse/1.0)', Accept: 'application/rss+xml, application/xml, text/xml' } }, src, 'text', 4500);
+  if (!/<(?:rss|rdf:RDF)[\s>]/i.test(x)) throw new Error(src + ': invalid RSS');
+  const clean = value => value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+  const tag = (s, t) => { const m = s.match(new RegExp('<' + t + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + t + '>', 'i')); return m ? clean(m[1]) : ''; };
+  return [...x.matchAll(/<item[\s>][\s\S]*?<\/item>/gi)].slice(0, 40).map(([it]) => {
     const d = dec(tag(it, 'description') || tag(it, 'content:encoded'));
     const img = (it.match(/<(?:media:content|media:thumbnail|enclosure)[^>]*url=["']([^"']+)/i) || d.match(/<img[^>]*src=["']([^"']+)/i) || [])[1] || null;
-    return { src, lang, title: dec(tag(it, 'title')), link: tag(it, 'link'), date: new Date(tag(it, 'pubDate') || tag(it, 'dc:date')).getTime() || 0, sum: d.replace(/<[^>]+>/g, '').trim().slice(0, 220), img };
-  });
+    const categories = [...it.matchAll(/<category(?:\s[^>]*)?>([\s\S]*?)<\/category>/gi)].map(([, value]) => dec(clean(value)));
+    return { src, lang, title: dec(tag(it, 'title')), link: dec(tag(it, 'link')), date: new Date(tag(it, 'pubDate') || tag(it, 'dc:date')).getTime() || 0, sum: d.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220), img, categories };
+  }).filter(isEsportsArticle).slice(0, 18);
 }
 async function news(env, ctx) {
-  const res = await Promise.allSettled(FEEDS.map(feed));
-  const items = res.flatMap(r => (r.status === 'fulfilled' ? r.value : [])).filter(n => n.title && /^https?:/.test(n.link)).sort((a, b) => b.date - a.date).slice(0, 80);
+  const res = await Promise.allSettled(FEEDS.map(source => cached('feed:' + source[0], 600, () => feed(source))));
+  if (res.every(r => r.status === 'rejected')) throw new Error('RSS feeds unavailable');
+  const seen = new Set();
+  const items = res.flatMap(r => r.value || []).sort((a, b) => b.date - a.date).filter(item => {
+    if (seen.has(item.link)) return false;
+    seen.add(item.link);
+    return true;
+  }).slice(0, 80).map(item => ({ ...item }));
   await translate(items, env, ctx).catch(() => {});
-  return { items, status: FEEDS.map(([s], i) => ({ src: s, ok: res[i].status === 'fulfilled', n: res[i].value?.length ?? 0 })) };
+  return { items, partial: res.some(r => r.status === 'rejected'), updatedAt: new Date().toISOString(), status: FEEDS.map(([s], i) => ({ src: s, ok: res[i].status === 'fulfilled', n: res[i].value?.length ?? 0 })) };
 }
 
 // ---------- Перевод новостей (Workers AI) ----------
@@ -352,11 +497,12 @@ async function cron(c, env) {
 export default {
   scheduled(event, env, ctx) { ctx.waitUntil(cron(event.cron, env)); },
   async fetch(req, env, ctx) {
+    if (new URL(req.url).pathname === '/account-storage') return accountStorage(req, env);
     const u = new URL(req.url), q = k => (u.searchParams.get(k) || '').trim();
     // ALLOWED_ORIGIN: один адрес сайта или несколько через запятую (без слэша на конце), по умолчанию доступ открыт всем
     const allow = (env.ALLOWED_ORIGIN || '*').split(',').map(x => x.trim().replace(/\/$/, '')).filter(Boolean), org = req.headers.get('Origin');
     const h = { 'Access-Control-Allow-Origin': allow.includes('*') ? '*' : (allow.includes(org) ? org : allow[0]), Vary: 'Origin', 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Expose-Headers': 'X-Data-Partial, X-Data-Updated-At' };
-    const out = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: h });
+    const out = (d, s = 200) => new Response(JSON.stringify(d === undefined ? null : d), { status: s, headers: h });
     if (req.method === 'OPTIONS') return new Response(null, { headers: h });
     try {
       const g = G[q('game')] ? q('game') : '';
@@ -370,6 +516,10 @@ export default {
         case '/schedule': {
           const params = scheduleParams(q);
           return out(await cached('sch:' + JSON.stringify(params), 300, () => schedule(params, env)));
+        }
+        case '/match': {
+          const id = +q('id'); if (!Number.isInteger(id) || id <= 0) return out({ error: 'id is required' }, 400);
+          return out(await coalesced(`md:${g}:${id}`, () => matchDetail(id, g, env)));
         }
         case '/players': {
           const pg = Math.max(1, +q('page') || 1), gg = q('game') === 'all' ? '' : (g || 'csgo'), tq = q('team').slice(0, 40);
@@ -395,7 +545,8 @@ export default {
           const cmds = await tgApi(env, 'setMyCommands', { commands: COMMANDS });
           return out({ webhook: hook, commands: cmds });
         }
-        case '/search': { const t = q('q').slice(0, 60), sg = /^[a-z0-9-]{2,20}$/.test(q('game')) && q('game') !== 'all' ? q('game') : ''; if (t.length < 2) return out({ items: [] }); return out({ items: await cached(`s:${sg}:${t.toLowerCase()}`, 600, () => search(t, sg, env)) }); }
+        case '/search': { const t = q('q').slice(0, 60), sg = /^[a-z0-9-]{2,20}$/.test(q('game')) && q('game') !== 'all' ? q('game') : '', tm2 = q('type') === 'team'; if (t.length < 2) return out({ items: [] }); return out({ items: await cached(`s:${tm2 ? 'team' : 'player'}:${sg}:${t.toLowerCase()}`, 600, () => tm2 ? searchTeams(t, sg, env) : search(t, sg, env)) }); }
+        case '/popular': { const g2 = /^[a-z0-9-]{2,20}$/.test(q('game')) && q('game') !== 'all' ? q('game') : ''; return out(await cached(`pop:${g2}`, 900, () => popular(g2, env))); }
         case '/news': return out(await cached('news', 600, () => news(env, ctx)));
         default: return out({ error: 'not found' }, 404);
       }

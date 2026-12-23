@@ -1,8 +1,10 @@
-import { GAMES as GL, COLORS as GC, escapeHTML as esc, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent } from './app-core.js';
+import { GAMES as GL, escapeHTML as esc, icon, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent } from './app-core.js';
+import { readFilters, filterSearch, validateBackup, mergeBackup } from './experience-core.js';
+import { isEsportsArticle, tournamentStatus } from './editorial-data.js';
 
-const API = 'https://esports-pulse-api.sdtwg.workers.dev';
+const API = '/api';
 const $ = selector => document.querySelector(selector);
-const hs = value => esc(safeURL(value));
+const hs = value => esc(safeURL(typeof value === 'string' ? value.replaceAll('&amp;', '&') : value));
 const store = (key, value) => {
   try { if (value === undefined) return JSON.parse(localStorage.getItem(key)); localStorage.setItem(key, JSON.stringify(value)); return true; }
   catch { return value === undefined ? null : false; }
@@ -20,6 +22,7 @@ async function api(path, signal) {
 }
 const clockTime = value => new Date(value).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
 const fmt = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString('ru', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Время уточняется';
+const calendarDate = value => new Date(value).toLocaleDateString('ru', { day: 'numeric', month: 'long', year: 'numeric' });
 const ago = value => {
   const time = new Date(value).getTime(); if (!time || !Number.isFinite(time)) return '';
   const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
@@ -33,24 +36,30 @@ const until = value => {
 const RU = { awper: 'Снайпер (AWP)', awp: 'Снайпер (AWP)', rifler: 'Райфлер', igl: 'Капитан (IGL)', 'in-game leader': 'Капитан (IGL)', support: 'Саппорт', sup: 'Саппорт', lurker: 'Лёрк', entry: 'Энтри-фрагер', carry: 'Керри', mid: 'Мид', offlane: 'Оффлейн', top: 'Топ', jungle: 'Лесник', adc: 'Стрелок', bot: 'Стрелок', duelist: 'Дуэлянт', initiator: 'Инициатор', controller: 'Контроллер', sentinel: 'Страж', flex: 'Флекс', tank: 'Танк', dps: 'ДПС', damage: 'ДПС', coach: 'Тренер', sniper: 'Снайпер' };
 const role = value => value ? String(value).split(/[,/;]|\band\b/i).map(x => x.trim()).filter(Boolean).map(x => RU[x.toLowerCase()] || x).join(', ') : 'не указана';
 let toastTimer;
-function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
-function save(key, value) { if (!store(key, value)) toast('Не удалось сохранить настройки в этом браузере.'); }
+function toast(message) { $('#toast').textContent = message.replace(/[.!]+$/, ''); $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
+function save(key, value) { if (!store(key, value)) toast('Не удалось сохранить настройки в этом браузере.'); dispatchEvent(new Event('ep:changed')); }
 const stateBox = (title, text = '', action = '') => `<div class="state-box"><strong>${esc(title)}</strong>${text ? `<p>${esc(text)}</p>` : ''}${action}</div>`;
 const retry = key => `<button class="mo" data-retry="${key}">Повторить</button>`;
 const loading = (text = 'Загрузка…') => `<div class="load-placeholder" role="status">${esc(text)}</div>`;
 const state = () => ({ loading: false, error: false, updated: null });
 function statusMarkup(s, key, extra = '') {
-  const time = s.updated ? `Последнее обновление: ${clockTime(s.updated)}.` : '';
-  if (s.error) return `<span>Не удалось обновить данные. ${time} ${s.updated ? 'Показана последняя загруженная версия.' : ''}</span> ${retry(key)}`;
-  if (s.loading) return `<span>Обновляем… ${time}</span>`;
-  return `<span>${s.updated ? `Обновлено в ${clockTime(s.updated)}.` : ''} ${esc(extra)}</span>`;
+  const updated = s.updated ? new Date(s.updated) : null;
+  const time = updated && Number.isFinite(updated.getTime()) ? (updated.toDateString() === new Date().toDateString() ? clockTime(updated) : fmt(updated)) : '';
+  if (s.error) return `<span>Обновить не удалось${time ? ' · последние данные ' + time : ''}</span> ${retry(key)}`;
+  if (s.loading) return `<span>Обновляем…${time ? ' · последние данные ' + time : ''}</span>`;
+  return `<span>${time ? `Обновлено ${time}` : ''}${extra && time ? ' · ' : ''}${esc(extra.replace(/\.$/, ''))}</span>`;
 }
 function chips(selector, items, selected, onSelect) {
+  const host = $(selector);
   const signature = JSON.stringify([items, selected]);
-  if ($(selector).dataset.chips === signature) return;
-  $(selector).dataset.chips = signature;
-  $(selector).innerHTML = items.map(([key, label]) => `<button type="button" class="${key === selected ? 'on' : ''}" aria-pressed="${key === selected}" data-k="${esc(key)}">${esc(label)}</button>`).join('');
-  $(selector).querySelectorAll('button').forEach(button => { button.onclick = () => onSelect(button.dataset.k); });
+  if (host.dataset.chips === signature) return;
+  const focused = document.activeElement?.parentElement === host ? document.activeElement.dataset.k : null;
+  host.dataset.chips = signature;
+  host.innerHTML = items.map(([key, label]) => `<button type="button" class="${key === selected ? 'on' : ''}" aria-pressed="${key === selected}" data-k="${esc(key)}">${esc(label)}</button>`).join('');
+  host.querySelectorAll('button').forEach(button => {
+    button.onclick = () => onSelect(button.dataset.k);
+    if (focused === button.dataset.k) button.focus({ preventScroll: true });
+  });
 }
 function replaceMarkup(element, html) {
   if (element.innerHTML === html) return;
@@ -64,7 +73,15 @@ function replaceMarkup(element, html) {
     replacement?.focus({ preventScroll: true });
   }
 }
-let game = GL.some(([key]) => key === store('game')) ? store('game') : 'all';
+const initialFilters = readFilters(location.search, document.body.dataset.game || store('game'));
+const page = document.body.dataset.page;
+const legacyPage = { '#favorites': 'favorites', '#news': 'news', '#tours': 'tournaments', '#players': 'players' }[location.hash];
+const legacyRedirect = page === 'home' && legacyPage && !/^\/(player|team|tournament)\//.test(location.pathname);
+if (legacyRedirect) {
+  location.replace('/' + legacyPage + '.html' + qs({ game: initialFilters.game }));
+}
+let game = initialFilters.game;
+let returnURL = /^\/(player|team|tournament)\//.test(location.pathname) ? '/' : location.pathname + location.search + location.hash;
 let followed = normalizeTeams(store('ft')), hideScores = store('hideScores') === true, currentDetail = null;
 const revealed = new Set(), matches = new Map();
 const D = document.documentElement;
@@ -72,36 +89,83 @@ if (['light', 'dark'].includes(store('th'))) D.dataset.theme = store('th');
 function themeLabel() {
   const dark = D.dataset.theme ? D.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
   $('#tg').setAttribute('aria-label', dark ? 'Включить светлую тему' : 'Включить тёмную тему'); $('#tg').setAttribute('aria-pressed', String(dark));
-  document.querySelectorAll('meta[name="theme-color"]').forEach(meta => { meta.content = dark ? '#040606' : '#f5efdf'; });
+  $('#tg').innerHTML = icon(dark ? 'sun' : 'moon');
+  document.querySelectorAll('meta[name="theme-color"]').forEach(meta => { meta.content = dark ? '#080e0b' : '#eef2ee'; });
 }
 $('#tg').onclick = () => { const dark = D.dataset.theme ? D.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; D.dataset.theme = dark ? 'light' : 'dark'; save('th', D.dataset.theme); themeLabel(); };
 themeLabel();
-function renderGames() { for (const id of ['#global-games', '#mf', '#tgf', '#pf']) chips(id, GL, game, selectGame); }
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', themeLabel);
+function renderGames() {
+  const host = $('#global-games');
+  if (!host) return;
+  chips('#global-games', GL, game, selectGame);
+  const selected = host.querySelector('.on');
+  if (!selected || host.scrollWidth <= host.clientWidth) return;
+  const bounds = host.getBoundingClientRect(), target = selected.getBoundingClientRect();
+  if (target.left < bounds.left || target.right > bounds.right) {
+    host.scrollLeft += target.left - bounds.left - (bounds.width - target.width) / 2;
+  }
+}
+function setMenu(open) {
+  $('#main-nav').dataset.open = String(open);
+  $('#menu-toggle').setAttribute('aria-expanded', String(open));
+  $('#menu-toggle').setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
+  $('#menu-toggle').innerHTML = icon(open ? 'close' : 'menu');
+}
+setMenu(false);
+$('#menu-toggle').onclick = () => setMenu($('#menu-toggle').getAttribute('aria-expanded') !== 'true');
+$('#dx').innerHTML = `${icon('close')}<span>Закрыть</span>`;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#main-nav').dataset.open === 'true') { setMenu(false); $('#menu-toggle').focus(); }
+});
 function selectGame(next) {
   if (game === next) return;
-  game = next; save('game', game); newsLimit = 6; searchAll = false;
-  clearTimeout(searchTimer); gates.cancel('search'); searchQuery = $('#q').value.trim(); searchResult = null;
-  renderGames(); renderNews(); renderHero(); renderFavorites();
-  loadLive(true); loadSchedule(true); loadTournaments(true); loadPlayers(true);
-  if (searchQuery.length > 1) searchPlayers(searchQuery);
+  game = next; save('game', game); updateGame();
+}
+function updateGame() {
+  newsLimit = 6; matchLimit = 6; searchAll = false; syncFilters();
+  clearTimeout(searchTimer); gates.cancel('search'); searchQuery = $('#q')?.value.trim() || ''; searchResult = null;
+  renderGames(); linkGame(); renderNews(); renderFavorites();
+  if ($('#mg')) {
+    gates.cancel('schedule');
+    schedulePage = 1; schedule = { up: [], past: [], more: {} }; Object.assign(scheduleState, state());
+    if (tab !== 'live') loadSchedule(true);
+    if (needsLive()) loadLive(true);
+  if (page === 'match') loadMatchPage();
+    else { gates.cancel('live'); live = []; Object.assign(liveState, state(), { partial: false }); }
+  }
+  if ($('#trg')) loadTournaments(true);
+  if ($('#pg')) {
+    loadPlayers(true);
+    loadPopular();
+    if (searchQuery.length > 1) searchPlayers(searchQuery);
+  }
+  if ($('#myw')) loadFavorites();
 }
 const offset = -new Date().getTimezoneOffset();
-$('#timezone').textContent = `Ваше время · UTC${offset >= 0 ? '+' : '−'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`;
-$('#hide-scores').checked = hideScores;
-$('#hide-scores').onchange = event => { hideScores = event.target.checked; save('hideScores', hideScores); revealed.clear(); renderMatches(); renderFavorites(); renderDetail(); };
+if ($('#timezone')) $('#timezone').textContent = `Ваше время · UTC${offset >= 0 ? '+' : '−'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`;
+function setScoresHidden(value) {
+  hideScores = value; save('hideScores', value); revealed.clear();
+  if ($('#hide-scores')) $('#hide-scores').checked = value;
+  renderMatches(); renderFavorites(); renderDetail(); renderOverview();
+}
+if ($('#hide-scores')) {
+  $('#hide-scores').checked = hideScores;
+  $('#hide-scores').onchange = event => setScoresHidden(event.target.checked);
+}
 addEventListener('error', event => {
   const img = event.target; if (!img || img.tagName !== 'IMG' || img.dataset.fb) return;
   img.dataset.fb = '1';
-  if (img.closest('.av')) { img.replaceWith(document.createTextNode(img.dataset.initial || '?')); return; }
+  if (img.closest('.av, .player-avatar')) { img.replaceWith(document.createTextNode(img.dataset.initial || '?')); return; }
   if (img.classList.contains('team-logo')) { img.hidden = true; return; }
+  if (img.closest('#spotlight, .reader')) { img.remove(); return; }
   const fallback = document.createElement('div'); fallback.className = 'fb'; fallback.textContent = 'Esports Pulse'; img.replaceWith(fallback);
 }, true);
 
-const cachedNews = store('newsCache');
-let news = Array.isArray(cachedNews?.items) ? cachedNews.items : [];
+const cachedNews = page === 'news' ? store('newsCacheV2') : null;
+let news = Array.isArray(cachedNews?.items) ? cachedNews.items.filter(isEsportsArticle) : [];
 const newsState = { ...state(), updated: cachedNews?.updated || null };
-let newsSource = 'Все', newsLimit = 6, original = store('orig') === true, heroIndex = 0, heroTimer, heroPaused = true;
-const reducedMotion = matchMedia('(prefers-reduced-motion:reduce)');
+let newsSource = 'Все', newsLimit = 6, original = store('orig') === true;
 const title = item => !original && item.tt ? item.tt : item.title;
 const summary = item => !original && item.tt && item.ts ? item.ts : item.sum;
 function newsList() {
@@ -109,6 +173,7 @@ function newsList() {
   return source.filter(item => newsMatchesGame(item, game) && (newsSource === 'Все' || newsSource === 'saved' || item.src === newsSource) && (!query || `${title(item)} ${item.title} ${summary(item)}`.toLowerCase().includes(query)));
 }
 function renderNews() {
+  if (!$('#ng')) return;
   const saved = arrayStore('bk'), sources = [...new Set(news.map(n => n.src))];
   chips('#nf', [['Все', 'Все источники'], ...sources.map(x => [x, x]), ['saved', `Сохранённые (${saved.length})`]], newsSource, next => { newsSource = next; newsLimit = 6; renderNews(); });
   const filters = $('#nf');
@@ -116,106 +181,90 @@ function renderNews() {
   if (!language) {
     language = document.createElement('button'); language.type = 'button'; language.className = 'mo';
     language.setAttribute('data-news-language', '');
-    language.onclick = () => { original = !original; save('orig', original); renderNews(); renderHero(); };
+    language.onclick = () => { original = !original; save('orig', original); renderNews(); };
     filters.append(language);
   }
   language.textContent = original ? 'Показать перевод' : 'Показать оригинал';
   language.setAttribute('aria-pressed', String(original));
-  $('#news-status').innerHTML = statusMarkup(newsState, 'news');
+  $('#news-status').innerHTML = statusMarkup(newsState, 'news', newsState.partial ? 'Часть источников недоступна' : '');
   const all = newsList(), visible = all.slice(0, newsLimit);
   $('#ng').innerHTML = visible.length ? visible.map((n, i) => {
     const savedItem = saved.some(x => x.link === n.link);
-    const body = `${hs(n.img) ? `<img src="${hs(n.img)}" loading="lazy" referrerpolicy="no-referrer" alt="" width="480" height="260">` : ''}<span class="ds">${esc(n.src)} · ${esc(ago(n.date))}${!original && n.tt ? ' · перевод' : ''}</span><b>${esc(title(n))}</b>`;
-    return `<article class="cd nc">${hs(n.link) ? `<a class="na" href="${hs(n.link)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<div class="na">${body}</div>`}<button class="fv bk" data-news="${i}" aria-pressed="${savedItem}" aria-label="${savedItem ? 'Убрать из сохранённого' : 'Сохранить новость'}">${savedItem ? '★' : '☆'}</button></article>`;
+    const body = `${hs(n.img) ? `<img src="${hs(n.img)}" loading="lazy" referrerpolicy="no-referrer" alt="" width="150" height="84">` : ''}<div class="nc-copy"><h3>${esc(title(n))}</h3><span class="ds">${esc(n.src)} · ${esc(ago(n.date))}${!original && n.tt ? ' · перевод' : ''}</span></div>`;
+    return `<article class="cd nc">${hs(n.link) ? `<a class="na" href="${hs(n.link)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<div class="na">${body}</div>`}<button class="text-link read-news" data-read-news="${i}">Кратко о новости ${icon('right')}</button><button class="fv bk" data-news="${i}" aria-pressed="${savedItem}" aria-label="${savedItem ? 'Убрать из сохранённого' : 'Сохранить новость'}">${icon('bookmark', savedItem)}</button></article>`;
   }).join('') : newsState.loading && !news.length ? loading('Загружаем новости…') : stateBox(newsState.error && !news.length && newsSource !== 'saved' ? 'Новости временно недоступны' : newsSource === 'saved' ? 'Сохранённых новостей пока нет' : 'По вашим фильтрам нет новостей', newsSource === 'saved' ? 'Нажмите на звезду у интересной публикации.' : 'Попробуйте другую игру, источник или поисковый запрос.');
   $('#ng').querySelectorAll('[data-news]').forEach(button => { button.onclick = () => { const n = visible[Number(button.dataset.news)], items = arrayStore('bk'); save('bk', items.some(x => x.link === n.link) ? items.filter(x => x.link !== n.link) : [...items, n]); renderNews(); }; });
   $('#news-more').innerHTML = all.length > visible.length ? `<button class="mo" id="more-news">Ещё новости · осталось ${all.length - visible.length}</button>` : '';
   if ($('#more-news')) $('#more-news').onclick = () => { newsLimit += 6; renderNews(); };
 }
-function renderHero() {
-  clearInterval(heroTimer);
-  const host = $('#hero'), items = news.filter(n => newsMatchesGame(n, game)).slice(0, 4);
-  host.onmouseenter = host.onmouseleave = host.onfocusin = host.onfocusout = null;
-  if (!items.length) { host.classList.add('hero-empty'); host.innerHTML = stateBox(newsState.loading ? 'Ищем главные новости' : newsState.error ? 'Лента временно недоступна' : 'Новости вашей игры появятся здесь', 'Матчи, турниры и избранное доступны в своих разделах.'); return; }
-  host.classList.remove('hero-empty'); heroIndex %= items.length;
-  host.innerHTML = items.map((n, index) => `<article class="sl${index === heroIndex ? ' on' : ''}" aria-roledescription="слайд" aria-label="${index + 1} из ${items.length}" ${index !== heroIndex ? 'inert aria-hidden="true"' : ''}>${hs(n.img) ? `<img src="${hs(n.img)}" ${index ? 'loading="lazy"' : ''} referrerpolicy="no-referrer" alt="">` : '<div class="bg"></div>'}<div class="sh"></div><div class="tx"><span class="tg">${esc(n.src)}</span><h2>${hs(n.link) ? `<a href="${hs(n.link)}" target="_blank" rel="noopener noreferrer">${esc(title(n))}</a>` : esc(title(n))}</h2><p>${esc(summary(n))}</p></div></article>`).join('') + (items.length > 1 ? '<button class="ar pv" aria-label="Предыдущая новость">‹</button><button class="ar nx" aria-label="Следующая новость">›</button><div class="dots">' + items.map((_, i) => `<button aria-label="Новость ${i + 1}" data-slide="${i}"></button>`).join('') + '</div><button class="hero-pause" type="button"></button>' : '');
-  if (items.length < 2) return;
-  const slides = [...host.querySelectorAll('.sl')], dots = [...host.querySelectorAll('[data-slide]')], pause = host.querySelector('.hero-pause');
-  let hovering = false;
-  const go = next => {
-    heroIndex = (next + items.length) % items.length;
-    slides.forEach((slide, i) => { slide.classList.toggle('on', i === heroIndex); slide.inert = i !== heroIndex; slide.setAttribute('aria-hidden', String(i !== heroIndex)); });
-    dots.forEach((dot, i) => { dot.classList.toggle('on', i === heroIndex); dot.setAttribute('aria-pressed', String(i === heroIndex)); });
-  };
-  const play = () => {
-    clearInterval(heroTimer); pause.textContent = heroPaused || reducedMotion.matches ? 'Автосмена: выкл.' : 'Пауза';
-    pause.setAttribute('aria-label', heroPaused ? 'Включить автоматическую смену новостей' : 'Остановить автоматическую смену новостей'); pause.disabled = reducedMotion.matches;
-    if (!heroPaused && !reducedMotion.matches && !hovering && !document.hidden && !host.contains(document.activeElement)) heroTimer = setInterval(() => go(heroIndex + 1), 8000);
-  };
-  host.querySelector('.pv').onclick = () => { go(heroIndex - 1); play(); }; host.querySelector('.nx').onclick = () => { go(heroIndex + 1); play(); };
-  dots.forEach((dot, i) => { dot.onclick = () => { go(i); play(); }; }); pause.onclick = () => { heroPaused = !heroPaused; play(); };
-  host.onmouseenter = () => { hovering = true; play(); }; host.onmouseleave = () => { hovering = false; play(); };
-  host.onfocusin = () => clearInterval(heroTimer); host.onfocusout = () => setTimeout(play, 0);
-  go(heroIndex); play();
-}
 async function loadNews() {
-  const request = gates.begin('news'); newsState.loading = true; renderNews(); renderHero();
+  const request = gates.begin('news'); newsState.loading = true; renderNews(); 
   try {
     const data = await api('/news', request.signal); if (!request.current()) return;
-    if (!Array.isArray(data.items) || !data.items.length) throw new Error('No feeds available');
-    news = data.items; newsState.updated = new Date().toISOString(); newsState.error = false;
-    store('newsCache', { items: news.slice(0, 60), updated: newsState.updated });
+    if (!Array.isArray(data.items) || data.status?.every(source => !source.ok)) throw new Error('No feeds available');
+    news = data.items.filter(isEsportsArticle);
+    newsState.updated = data.updatedAt || new Date().toISOString(); newsState.error = false; newsState.partial = !!data.partial;
+    store('newsCacheV2', { items: news.slice(0, 60), updated: newsState.updated });
   } catch { if (!request.current()) return; newsState.error = true; }
-  newsState.loading = false; renderNews(); renderHero();
+  newsState.loading = false; renderNews(); renderOverview();
 }
-$('#nq').oninput = () => { newsLimit = 6; renderNews(); };
-reducedMotion.addEventListener('change', renderHero);
+if ($('#nq')) {
+  $('#nq').oninput = () => { newsLimit = 6; renderNews(); };
+}
 
 // Match center: filters run on the API before pagination.
-let live = [], schedule = { up: [], past: [], more: {} }, tab = 'live', schedulePage = 1;
-const periods = { up: 'all', past: 'all' }, liveState = state(), scheduleState = state();
+let live = [], schedule = { up: [], past: [], more: {} }, tab = initialFilters.tab, schedulePage = 1, matchLimit = 6;
+const periods = { up: 'all', past: 'all', [initialFilters.tab]: initialFilters.period }, liveState = state(), scheduleState = state();
 function followButton(name, slug) {
   if (!name || name === 'TBD') return '';
   const active = isFollowed(followed, name, slug);
-  return `<button type="button" class="follow-team" data-follow="${esc(name)}" data-game="${esc(slug)}" aria-pressed="${active}" aria-label="${active ? 'Не следить за' : 'Следить за'} ${esc(name)}">${active ? '★' : '☆'}</button>`;
+  return `<button type="button" class="follow-team" data-follow="${esc(name)}" data-game="${esc(slug)}" aria-pressed="${active}" aria-label="${active ? 'Не следить за' : 'Следить за'} ${esc(name)}">${icon('star', active)}</button>`;
 }
-function matchCard(m, fallback = 'up') {
+function matchRow(m, fallback = 'up') {
   matches.set(String(m.id), m);
-  const kind = matchKind(m, fallback), playing = kind === 'live', finished = kind === 'past', pending = kind === 'up';
+  const kind = matchKind(m, fallback), playing = kind === 'live', finished = kind === 'past';
   const hidden = hideScores && !revealed.has(String(m.id)) && (playing || finished);
-  const winner = name => !hidden && finished && m.win === name;
-  const teamRow = (name, image, score) => `<div class="team-row${winner(name) ? ' winner' : ''}"><button class="tl team-name" data-team="${esc(name)}" data-game="${esc(m.slug)}">${hs(image) ? `<img class="team-logo" src="${hs(image)}" alt="" loading="lazy" width="28" height="28">` : ''}<span>${esc(name)}</span></button>${followButton(name, m.slug)}<span class="team-score">${hidden ? '—' : playing || finished ? esc(finished && !m.win && m.x + m.y === 0 ? '—' : score ?? '—') : '—'}</span></div>`;
+  const team = (name, image) => !name ? '<span class="ds">TBD</span>' : `<button class="tl${!hidden && finished && m.win === name ? ' is-winner' : ''}" data-team="${esc(name)}" data-game="${esc(m.slug)}">${hs(image) ? `<img class="team-logo" src="${hs(image)}" alt="" loading="lazy" width="22" height="22">` : ''}<span>${esc(name)}</span></button>${followButton(name, m.slug)}`;
   let channel = ''; try { const u = new URL(m.stream); if (/(^|\.)twitch\.tv$/.test(u.hostname)) channel = u.pathname.split('/').filter(Boolean)[0] || ''; } catch {}
-  const stateText = playing ? '<b>В эфире</b>' : `<span>${kind === 'canceled' ? 'Отменён' : kind === 'postponed' ? 'Перенесён' : finished ? 'Завершён' : esc(fmt(m.t))}</span>`;
-  return `<article class="cd match-card" data-match="${esc(m.id)}" style="--g:${GC[m.slug] || 'var(--mu)'}"><div class="lv"><span class="gm">${esc(m.game || gameName(m.slug))}</span>${stateText}</div><div class="ev">${esc(m.event || 'Турнир уточняется')}</div>${teamRow(m.a, m.aImg, m.x)}${teamRow(m.b, m.bImg, m.y)}<div class="ds">${pending ? esc(until(m.t)) + ' · ' : ''}${finished ? esc(fmt(m.t)) + ' · ' : ''}${m.bo ? 'Bo' + esc(m.bo) : 'Формат уточняется'}</div>${hidden ? `<button class="mo" data-reveal="${esc(m.id)}">Показать счёт</button>` : ''}${playing && channel ? `<button class="bt" data-watch="${esc(channel)}">Смотреть на сайте</button>` : ''}${playing && hs(m.stream) ? `<a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">Трансляция ↗</a>` : ''}${pending && m.t ? `<button class="mo" data-calendar="${esc(m.id)}">В календарь</button>` : ''}</article>`;
+  const watch = hs(m.stream) && playing ? `<a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">${icon('play')}Смотреть</a>` : '';
+  const cal = !playing && !finished && kind !== 'canceled' ? `<button class="mo" data-calendar="${esc(m.id)}" aria-label="Добавить матч в календарь">${icon('calendar')}</button>` : '';
+  const time = playing ? '<b class="live-flag">LIVE</b>' : `<span class="${finished ? 'fin' : ''}">${kind === 'canceled' ? 'Отменён' : kind === 'postponed' ? 'Перенесён' : esc(fmt(m.t))}</span>`;
+  const score = hidden ? '<i>— : —</i>' : playing || finished ? `<b>${esc(m.x ?? '—')} : ${esc(m.y ?? '—')}</b>` : '<i>— : —</i>';
+  return `<tr class="mrow${playing ? ' is-live' : ''}" data-match="${esc(m.id)}"><td class="m-time">${time}</td><td class="m-team a">${team(m.a, m.aImg)}</td><td class="m-score">${score}</td><td class="m-team rev">${team(m.b, m.bImg)}</td><td class="m-ev"><span class="ev" title="${esc(m.event || '')}">${esc(m.event || 'Турнир уточняется')}</span><span class="ds">${esc(m.game || gameName(m.slug))}${m.bo ? ' · Bo' + esc(m.bo) : ''}${channel ? ' · ' + esc(channel) : ''}</span></td><td class="m-act">${watch}${cal}<a class="m-link" href="/match.html?id=${encodeURIComponent(m.id)}&game=${encodeURIComponent(m.slug || '')}" aria-label="Открыть матч">${icon('right')}</a></td></tr>`;
 }
-function groupedMatches(items, fallback) {
-  if (fallback === 'live') return `<div class="gr">${items.map(m => matchCard(m, fallback)).join('')}</div>`;
+function matchTable(items, fallback = 'up', dated = true) {
+  if (!items.length) return '';
+  const head = '<thead class="sr-only"><tr><th scope="col">Время</th><th scope="col">Команда 1</th><th scope="col">Счёт</th><th scope="col">Команда 2</th><th scope="col">Турнир</th><th scope="col">Действия</th></tr></thead>';
+  const body = rows => rows.map(m => matchRow(m, fallback)).join('');
+  if (!dated || fallback === 'live') return `<table class="mtab">${head}<tbody>${body(items)}</tbody></table>`;
   const groups = new Map();
-  for (const m of items) {
-    const date = m.t && Number.isFinite(Date.parse(m.t)) ? new Date(m.t).toLocaleDateString('ru', { weekday: 'long', day: 'numeric', month: 'long' }) : 'Дата уточняется';
-    if (!groups.has(date)) groups.set(date, []); groups.get(date).push(m);
-  }
-  return [...groups].map(([date, group]) => `<div class="match-day"><h3>${esc(date)}</h3><div class="gr">${group.map(m => matchCard(m, fallback)).join('')}</div></div>`).join('');
+  items.forEach(m => { const day = new Date(m.t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }); if (!groups.has(day)) groups.set(day, []); groups.get(day).push(m); });
+  return `<table class="mtab">${head}<tbody>${[...groups].map(([day, group]) => `<tr class="day-row"><th scope="colgroup" colspan="6">${esc(day)}</th></tr>${body(group)}`).join('')}</tbody></table>`;
 }
 function renderMatches() {
-  chips('#mt', [['live', 'В эфире'], ['up', 'Ближайшие'], ['past', 'Результаты']], tab, next => { if (tab === next) return; tab = next; renderMatches(); if (tab !== 'live') loadSchedule(true); });
+  if (!$('#mg')) return;
+  chips('#mt', [['live', 'В эфире'], ['up', 'Ближайшие'], ['past', 'Результаты']], tab, next => {
+    if (tab === next) return;
+    tab = next; matchLimit = 6; syncFilters();
+    if (tab !== 'live') loadSchedule(true);
+    else if (!liveState.updated || Date.now() - Date.parse(liveState.updated) > 30000) loadLive();
+    else renderMatches();
+  });
   const periodOptions = tab === 'past' ? [['all', 'Последние'], ['today', 'Сегодня'], ['yesterday', 'Вчера'], ['week', '7 дней']] : [['all', 'Все даты'], ['today', 'Сегодня'], ['tomorrow', 'Завтра'], ['week', '7 дней']];
   $('#match-days').hidden = tab === 'live';
-  chips('#match-days', periodOptions, periods[tab] || 'all', next => { periods[tab] = next; loadSchedule(true); });
+  chips('#match-days', periodOptions, periods[tab] || 'all', next => { periods[tab] = next; syncFilters(); loadSchedule(true); });
   const s = tab === 'live' ? liveState : scheduleState;
   $('#match-status').innerHTML = statusMarkup(s, tab === 'live' ? 'live' : 'schedule', s.partial ? 'Часть матчей не удалось загрузить.' : '') + (s.partial && !s.loading && !s.error ? retry('live') : '');
   const items = filterMatches(tab === 'live' ? live : schedule[tab], { game, query: $('#match-search').value, ...(tab === 'live' ? {} : dateRange(periods[tab], tab)) });
-  $('#mg').classList.remove('gr');
-  replaceMarkup($('#mg'), items.length ? groupedMatches(items, tab) : s.loading ? loading('Загружаем матчи…') : s.error ? stateBox('Не удалось загрузить матчи', 'Попробуйте обновить данные ещё раз.') : stateBox(tab === 'live' ? 'Сейчас нет подходящих матчей в эфире' : 'Матчи не найдены', $('#match-search').value.trim() ? 'Поиск работает по загруженным матчам. Измените запрос или загрузите следующую страницу.' : 'Выберите другую дату или игру.', tab === 'live' ? '<button class="mo" data-upcoming>Посмотреть ближайшие</button>' : ''));
-  $('#match-more').innerHTML = tab !== 'live' && schedule.more?.[tab] ? `<button class="mo" data-more-matches ${s.loading ? 'disabled' : ''}>${s.loading ? 'Загрузка…' : 'Показать ещё матчи'}</button>` : '';
+  replaceMarkup($('#mg'), items.length ? matchTable(items.slice(0, matchLimit), tab) : s.loading ? loading('Загружаем матчи…') : s.error ? stateBox('Не удалось загрузить матчи', 'Попробуйте обновить данные ещё раз.') : stateBox(tab === 'live' ? 'Сейчас нет подходящих матчей в эфире' : 'Матчи не найдены', $('#match-search').value.trim() ? 'Поиск работает по загруженным матчам. Измените запрос или загрузите следующую страницу.' : 'Выберите другую дату или игру.', tab === 'live' ? '<button class="mo" data-upcoming>Посмотреть ближайшие</button>' : ''));
+  $('#match-more').innerHTML = items.length > matchLimit ? `<button class="mo" data-expand-matches>Показать ещё · осталось ${items.length - matchLimit}</button>` : tab !== 'live' && schedule.more?.[tab] ? `<button class="mo" data-more-matches ${s.loading ? 'disabled' : ''}>${s.loading ? 'Загрузка…' : 'Загрузить следующую страницу'}</button>` : '';
 }
 async function loadLive(reset = false) {
   const request = gates.begin('live'); if (reset) { live = []; Object.assign(liveState, state(), { partial: false }); }
-  liveState.loading = true; renderMatches();
+  liveState.loading = true; renderMatches(); renderOverview();
   try { const result = await api('/live' + qs({ game, meta: 1 }), request.signal); if (!request.current()) return; const items = Array.isArray(result) ? result : result.items; if (!Array.isArray(items)) throw new Error('Invalid matches'); live = items; liveState.updated = result.updatedAt || new Date().toISOString(); liveState.partial = !!result.partial; liveState.error = false; }
   catch { if (!request.current()) return; liveState.error = true; }
-  liveState.loading = false; renderMatches(); renderFavorites();
+  liveState.loading = false; renderMatches(); renderFavorites(); renderOverview(); renderTicker();
 }
 async function loadSchedule(reset = false, append = false) {
   const request = gates.begin('schedule');
@@ -224,32 +273,38 @@ async function loadSchedule(reset = false, append = false) {
   const range = dateRange(periods[activeTab], activeTab);
   scheduleState.loading = true; renderMatches();
   try {
-    const result = await api('/schedule' + qs({ game, page, ...range }), request.signal); if (!request.current()) return;
+    const result = await api('/schedule' + qs({ game, page, kind: activeTab, ...range }), request.signal); if (!request.current()) return;
     if (!Array.isArray(result.up) || !Array.isArray(result.past)) throw new Error('Invalid schedule');
     schedule = { up: uniqueMatches([...(append ? schedule.up : []), ...result.up]), past: uniqueMatches([...(append ? schedule.past : []), ...result.past]), more: result.more || {} };
-    schedulePage = page; scheduleState.updated = result.updatedAt || new Date().toISOString(); scheduleState.error = false;
+    schedulePage = page; if (append) matchLimit += 6; scheduleState.updated = result.updatedAt || new Date().toISOString(); scheduleState.error = false;
   } catch { if (!request.current()) return; scheduleState.error = true; }
-  scheduleState.loading = false; renderMatches();
+  scheduleState.loading = false; renderMatches(); renderOverview();
 }
-$('#match-search').oninput = renderMatches;
+if ($('#match-search')) {
+  $('#match-search').value = initialFilters.query;
+  $('#match-search').oninput = () => { renderMatches(); syncFilters(); };
+}
 
 // Each followed team gets its own schedule, independent of the global page limit.
 let favoriteMatches = [];
 const favoriteState = state();
 function renderFavorites() {
-  $('#myw').hidden = false;
-  $('#followed-teams').innerHTML = followed.map(t => `<span class="followed-chip"><button class="mo" data-team="${esc(t.name)}" data-game="${esc(t.game)}">${esc(t.name)}${t.game ? ' · ' + esc(gameName(t.game)) : ''}</button><button class="follow-team" data-follow="${esc(t.name)}" data-game="${esc(t.game)}" aria-label="Не следить за ${esc(t.name)}">×</button></span>`).join('');
+  const count = $('#followed-count');
+  if (count) count.textContent = followed.length ? `Вы следите за командами · ${followed.length}` : 'Сохраняйте команды звёздочкой в карточке матча.';
+  if (!$('#myw')) return;
+  $('#followed-teams').innerHTML = followed.map(t => `<span class="followed-chip"><button class="mo" data-team="${esc(t.name)}" data-game="${esc(t.game)}">${esc(t.name)}${t.game ? ' · ' + esc(gameName(t.game)) : ''}</button><button class="follow-team" data-follow="${esc(t.name)}" data-game="${esc(t.game)}" aria-label="Не следить за ${esc(t.name)}">${icon('close')}</button></span>`).join('');
   $('#my-status').innerHTML = followed.length ? statusMarkup(favoriteState, 'favorites') : '';
-  if (!followed.length) { $('#mym').innerHTML = stateBox('Ваши команды — всегда рядом', 'Нажмите ☆ рядом с командой в матче или найдите её через поиск игроков. Здесь появится её расписание.', '<a class="bt" href="#matches">Выбрать в матчах</a><a class="mo" href="#players">Найти команду</a>'); return; }
+  if (!followed.length) { $('#mym').innerHTML = stateBox('За кем следим?', 'Добавьте команду в избранное из карточки матча. Здесь появятся её текущие и ближайшие встречи.', '<a class="bt" href="/matches.html">Выбрать команду</a><a class="mo" href="/players.html">Найти по названию</a>'); return; }
   const combined = uniqueMatches([...favoriteMatches, ...live.filter(m => isFollowed(followed, m.a, m.slug) || isFollowed(followed, m.b, m.slug))]);
   const visible = filterMatches(combined.filter(m => isFollowed(followed, m.a, m.slug) || isFollowed(followed, m.b, m.slug)), { game }).filter(m => !['past', 'canceled'].includes(matchKind(m))).sort((a, b) => (matchKind(a) === 'live' ? -1 : 0) - (matchKind(b) === 'live' ? -1 : 0) || Date.parse(a.t) - Date.parse(b.t));
-  $('#mym').innerHTML = visible.length ? visible.map(m => matchCard(m)).join('') : favoriteState.loading ? loading('Ищем матчи ваших команд…') : stateBox(favoriteState.error ? 'Расписание обновлено не полностью' : 'В выбранной игре пока нет матчей ваших команд', favoriteState.error ? 'Некоторые команды не удалось загрузить. Повторите попытку.' : 'Вы можете выбрать «Все игры», чтобы увидеть больше матчей.');
+  $('#mym').innerHTML = visible.length ? matchTable(visible, 'up', false) : favoriteState.loading ? loading('Ищем матчи ваших команд…') : stateBox(favoriteState.error ? 'Расписание обновлено не полностью' : 'В выбранной игре пока нет матчей ваших команд', favoriteState.error ? 'Некоторые команды не удалось загрузить. Повторите попытку.' : 'Вы можете выбрать «Все игры», чтобы увидеть больше матчей.');
 }
 async function loadFavorites() {
   const request = gates.begin('favorites');
-  if (!followed.length) { favoriteMatches = []; Object.assign(favoriteState, state()); renderFavorites(); return; }
+  const teams = followed.filter(team => game === 'all' || !team.game || team.game === game);
+  if (!teams.length) { favoriteMatches = []; Object.assign(favoriteState, state()); renderFavorites(); return; }
   favoriteState.loading = true; renderFavorites();
-  const teams = [...followed], results = []; let cursor = 0;
+  const results = []; let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(3, teams.length) }, async () => {
     while (cursor < teams.length && request.current()) {
       const team = teams[cursor++];
@@ -265,15 +320,28 @@ async function loadFavorites() {
 function changeFollow(name, slug) {
   followed = toggleTeam(followed, name, slug); save('ft', followed);
   toast(isFollowed(followed, name, slug) ? `${name} — в избранном` : `${name} — подписка убрана`);
-  renderMatches(); renderDetail(); loadFavorites();
+  renderMatches(); renderDetail(); renderFavorites();
+  if ($('#myw')) loadFavorites();
 }
 
 let tournaments = [];
 const tourState = state();
 function renderTournaments() {
+  if (!$('#trg')) return;
   $('#tour-status').innerHTML = statusMarkup(tourState, 'tournaments', tourState.partial ? 'Часть турниров не загрузилась.' : '') + (tourState.partial && !tourState.loading && !tourState.error ? retry('tournaments') : '');
-  const selected = tournaments.filter(t => game === 'all' || t.slug === game), groups = [...new Set(selected.map(t => t.game))];
-  $('#trg').innerHTML = groups.length ? groups.map(label => `<h3 class="sb">${esc(label)}</h3><div class="gr">${selected.filter(t => t.game === label).map(t => `<button class="cd pc" style="--g:${GC[t.slug] || 'var(--mu)'}" data-tournament="${esc(t.id)}"><span class="ds">${t.s === 'run' ? 'Идёт сейчас' : 'Скоро'}</span><b>${esc(t.name)}</b><span class="ds">${esc(fmt(t.b))}${t.pp ? ' · ' + esc(t.pp) : ''}</span></button>`).join('')}</div>`).join('') : tourState.loading ? loading('Загружаем турниры…') : stateBox(tourState.error ? 'Турниры временно недоступны' : 'В этой игре пока нет турниров', 'Попробуйте выбрать другую игру.');
+  const selected = tournaments.filter(t => game === 'all' || t.slug === game).map(t => ({ ...t, status: tournamentStatus(t) }));
+  const labels = { run: 'Идёт сейчас', up: 'Скоро', unknown: 'Статус не подтверждён', past: 'Завершён' };
+  const card = t => {
+    const info = Number.isFinite(Date.parse(t.lastMatchAt)) && ['unknown', 'past'].includes(t.status) ? 'Последний матч · ' + calendarDate(t.lastMatchAt)
+      : t.status === 'past' && t.e ? 'Окончание · ' + calendarDate(t.e)
+      : Number.isFinite(Date.parse(t.b)) ? 'Начало · ' + calendarDate(t.b) : 'Дата уточняется';
+    return `<button class="cd pc tournament-card" data-tournament="${esc(t.id)}"><span class="status-label ${t.status === 'run' ? 'is-live' : ''}">${labels[t.status]}</span><b>${esc(t.name)}</b><span class="ds">${esc(t.game)} · ${esc(info)}${t.pp ? ' · ' + esc(t.pp) : ''}</span></button>`;
+  };
+  const groups = [['run', 'Текущие'], ['up', 'Ближайшие'], ['unknown', 'Требуют уточнения'], ['past', 'Завершённые']];
+  replaceMarkup($('#trg'), selected.length ? groups.map(([status, title]) => {
+    const items = selected.filter(t => t.status === status);
+    return items.length ? `<h2 class="sb">${title}</h2><div class="gr">${items.map(card).join('')}</div>` : '';
+  }).join('') : tourState.loading ? loading('Загружаем турниры…') : stateBox(tourState.error ? 'Турниры временно недоступны' : 'В этой игре пока нет турниров', 'Попробуйте выбрать другую игру.'));
 }
 async function loadTournaments(reset = false) {
   const request = gates.begin('tournaments'); if (reset) { tournaments = []; Object.assign(tourState, state(), { partial: false }); }
@@ -287,17 +355,29 @@ async function loadTournaments(reset = false) {
 }
 
 // Request gates prevent results from an old game or query replacing newer ones.
-let players = [], playerPage = 1, playerMore = false, searchQuery = '', searchResult = null, searchAll = false, searchTimer;
+let players = [], playerPage = 1, playerMore = false, searchQuery = '', searchResult = null, searchAll = false, searchTimer, searchType = store('searchType') === 'team' ? 'team' : 'player', popularData = null;
+const popularState = state();
 const playerState = state(), favPlayers = () => arrayStore('fav');
-function playerCard(p) { return `<button class="cd pc" style="--g:${GC[p.game] || 'var(--mu)'}" data-player="${esc(p.name)}" data-game="${esc(p.game)}" data-roster="${esc(p.team)}"><b>${esc(p.name)}</b><span class="ds">${esc(p.gn || gameName(p.game))}${p.team ? ' · ' + esc(p.team) : ''}${p.role ? ' · ' + esc(role(p.role)) : ''}</span></button>`; }
+function playerCard(p) {
+  const initial = Array.from(p.name || '?')[0].toUpperCase();
+  return `<button class="cd pc player-card" data-player="${esc(p.name)}" data-game="${esc(p.game)}" data-roster="${esc(p.team)}"><span class="player-avatar" aria-hidden="true">${hs(p.img) ? `<img src="${hs(p.img)}" data-initial="${esc(initial)}" loading="lazy" alt="" width="40" height="40">` : esc(initial)}</span><span class="player-copy"><b>${esc(p.name)}</b><span class="ds">${esc(p.gn || gameName(p.game))}${p.team ? ' · ' + esc(p.team) : ''}${p.role ? ' · ' + esc(role(p.role)) : ''}</span></span>${icon('right')}</button>`;
+}
+function teamCard(t) {
+  const initial = Array.from(t.name || '?')[0].toUpperCase();
+  return `<button class="cd pc player-card" data-team="${esc(t.name)}" data-game="${esc(t.game)}"><span class="player-avatar" aria-hidden="true">${hs(t.img) ? `<img src="${hs(t.img)}" data-initial="${esc(initial)}" loading="lazy" alt="" width="40" height="40">` : esc(initial)}</span><span class="player-copy"><b>${esc(t.name)}</b><span class="ds">${esc(t.gn || gameName(t.game))} · Команда</span></span>${icon('right')}</button>`;
+}
 function renderPlayers() {
-  const searching = searchQuery.length > 1;
-  $('#sh').textContent = searching ? `Поиск ${searchAll || game === 'all' ? 'во всех играх' : 'в ' + gameName(game)}` : 'Найдите игрока или команду, чтобы открыть состав и расписание.';
-  $('#fv').innerHTML = favPlayers().length ? `<div class="ch"><span class="ds">Избранные игроки:</span>${favPlayers().map(p => `<button data-player="${esc(p.n)}" data-game="${esc(p.g)}">★ ${esc(p.n)}</button>`).join('')}</div>` : '';
+  if (!$('#pg')) return;
+  const searching = searchQuery.length > 1, teamMode = searchType === 'team';
+  const q = $('#q');
+  if (q) { q.placeholder = teamMode ? 'Название команды' : 'Ник или команда'; q.setAttribute('aria-label', teamMode ? 'Поиск команды' : 'Поиск игрока или команды'); }
+  $('#sh').textContent = searching ? `${teamMode ? 'Поиск команд' : 'Поиск игроков'} ${searchAll || game === 'all' ? 'во всех играх' : 'в ' + gameName(game)}` : teamMode ? 'Поиск по названию команды' : 'Поиск по нику, названию команды или обоим сразу';
+  $('#fv').innerHTML = favPlayers().length ? `<div class="ch"><span class="ds">Избранные игроки</span>${favPlayers().map(p => `<button data-player="${esc(p.n)}" data-game="${esc(p.g)}">${icon('star')} ${esc(p.n)}</button>`).join('')}</div>` : '';
   const items = searching ? searchResult?.items || [] : players, pending = searching ? !searchResult : playerState.loading, error = searching ? searchResult?.error : playerState.error;
-  $('#pg').innerHTML = items.length ? items.map(playerCard).join('') : pending ? loading(searching ? 'Ищем игроков…' : 'Загружаем игроков…') : error ? stateBox('Не удалось загрузить игроков', 'Попробуйте ещё раз.', retry(searching ? 'search' : 'players')) : stateBox('Игроки не найдены', 'Попробуйте только ник или название команды.', searching && !searchAll && game !== 'all' ? '<button class="mo" data-search-all>Искать во всех играх</button>' : '');
+  $('#pg').innerHTML = items.length ? items.map(teamMode ? teamCard : playerCard).join('') : pending ? loading(searching ? teamMode ? 'Ищем команды…' : 'Ищем игроков…' : 'Загружаем игроков…') : error ? stateBox(teamMode ? 'Не удалось загрузить команды' : 'Не удалось загрузить игроков', 'Попробуйте ещё раз.', retry(searching ? 'search' : 'players')) : stateBox(teamMode ? 'Команды не найдены' : 'Игроки не найдены', teamMode ? 'Попробуйте другое название команды.' : 'Попробуйте только ник или название команды.', searching && !searchAll && game !== 'all' ? '<button class="mo" data-search-all>Искать во всех играх</button>' : '');
   $('#pm').innerHTML = !searching && playerMore ? `<button class="mo" data-more-players ${playerState.loading ? 'disabled' : ''}>${playerState.loading ? 'Загрузка…' : 'Показать ещё игроков'}</button>` : '';
   if (error && items.length) $('#pm').innerHTML += `<p class="ds">Не удалось обновить список. ${retry('players')}</p>`;
+  if ($('#pop') && (searching || teamMode)) $('#pop').hidden = true;
 }
 async function loadPlayers(reset = false, append = false) {
   const request = gates.begin('players'); if (reset) { players = []; playerPage = 1; playerMore = false; Object.assign(playerState, state()); }
@@ -309,22 +389,61 @@ async function loadPlayers(reset = false, append = false) {
   } catch { if (!request.current()) return; playerState.error = true; }
   playerState.loading = false; renderPlayers();
 }
+async function loadPopular() {
+  if (!$('#pop') || popularState.loading) return;
+  const request = gates.begin('popular');
+  popularState.loading = true; popularState.error = false; renderPopular();
+  try {
+    const data = await api('/popular' + qs({ game }), request.signal); if (!request.current()) return;
+    if (!Array.isArray(data.teams) || !Array.isArray(data.players)) throw new Error('Invalid popular');
+    popularData = data;
+  } catch { if (!request.current()) return; popularState.error = true; }
+  popularState.loading = false; renderPopular();
+}
+function renderPopular() {
+  const host = $('#pop'); if (!host) return;
+  const show = searchQuery.length < 2 && searchType === 'player' && (!!popularData || popularState.loading || popularState.error);
+  host.hidden = !show;
+  if (!show) return;
+  if (!popularData) { host.innerHTML = popularState.error ? stateBox('Не удалось загрузить популярные команды и игроков', 'Попробуйте ещё раз.', retry('popular')) : loading('Загружаем популярные команды и игроков…'); return; }
+  const chip = (type, item) => `<button type="button" ${type === 'team' ? `data-team="${esc(item.name)}"` : `data-player="${esc(item.name)}"`} data-game="${esc(item.game)}">${hs(item.img) ? `<img src="${hs(item.img)}" alt="" width="18" height="18" loading="lazy">` : esc(Array.from(item.name || '?')[0].toUpperCase())}${esc(item.name)}</button>`;
+  host.innerHTML = [
+    popularData.teams.length ? `<div class="ch pop-chips"><span class="ds">Популярные команды</span>${popularData.teams.map(t => chip('team', t)).join('')}</div>` : '',
+    popularData.players.length ? `<div class="ch pop-chips"><span class="ds">Популярные игроки</span>${popularData.players.map(p => chip('player', p)).join('')}</div>` : ''
+  ].filter(Boolean).join('');
+}
 async function searchPlayers(query, all = false) {
   const request = gates.begin('search'); searchQuery = query; searchAll = all; searchResult = null;
   if (query.length < 2) { renderPlayers(); return; }
   renderPlayers();
-  try { const data = await api('/search' + qs({ q: query, game: all ? 'all' : game }), request.signal); if (!request.current()) return; if (!Array.isArray(data.items)) throw new Error('Invalid search'); searchResult = data; }
+  try { const data = await api('/search' + qs({ q: query, game: all ? 'all' : game, type: searchType === 'team' ? 'team' : '' }), request.signal); if (!request.current()) return; if (!Array.isArray(data.items)) throw new Error('Invalid search'); searchResult = data; }
   catch { if (!request.current()) return; searchResult = { error: true, items: [] }; }
   renderPlayers();
 }
-$('#q').oninput = event => { clearTimeout(searchTimer); gates.cancel('search'); searchQuery = event.target.value.trim(); searchResult = null; renderPlayers(); searchTimer = setTimeout(() => searchPlayers(searchQuery), 350); };
-$('#q').onkeydown = event => { if (event.key === 'Enter') { clearTimeout(searchTimer); searchPlayers(event.target.value.trim()); } };
+if ($('#q')) {
+  $('#q').oninput = event => { clearTimeout(searchTimer); gates.cancel('search'); searchQuery = event.target.value.trim(); searchResult = null; renderPlayers(); searchTimer = setTimeout(() => searchPlayers(searchQuery), 350); };
+  $('#q').onkeydown = event => { if (event.key === 'Enter') { clearTimeout(searchTimer); searchPlayers(event.target.value.trim()); } };
+}
+if ($('#stype')) {
+  $('#stype').querySelectorAll('[data-stype]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.stype === searchType)));
+  $('#stype').addEventListener('click', event => {
+    const button = event.target.closest('[data-stype]'); if (!button) return;
+    const next = button.dataset.stype === 'team' ? 'team' : 'player';
+    if (next === searchType) return;
+    searchType = next; save('searchType', searchType);
+    $('#stype').querySelectorAll('[data-stype]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.stype === searchType)));
+    clearTimeout(searchTimer); gates.cancel('search'); searchQuery = ''; searchResult = null;
+    const q = $('#q'); if (q) q.value = '';
+    renderPlayers(); renderPopular();
+    if (searchType === 'player' && !popularData) loadPopular();
+  });
+}
 
 const initialTitle = document.title, initialDescription = $('meta[name="description"]').content;
 function pageMeta(name, description = initialDescription) { document.title = name ? `${name} | Esports Pulse` : initialTitle; $('meta[name="description"]').content = description; $('meta[property="og:title"]').content = document.title; $('meta[property="og:description"]').content = description; }
 function showDialog(html, label = 'Подробности') { const d = $('#dl'); d.setAttribute('aria-label', label); $('#pr').innerHTML = html; if (!d.open) d.showModal(); }
 function entityPath(type, id, params = {}) { const query = qs(params); return `/${type}/${encodeURIComponent(id)}${query === '?' ? '' : query}`; }
-function goEntity(path, label, fromRoute) { if (!fromRoute && location.pathname + location.search !== path) history.pushState(null, '', path); pageMeta(label); }
+function goEntity(path, label, fromRoute) { if (!fromRoute && location.pathname + location.search !== path) { if (!/^\/(player|team|tournament)\//.test(location.pathname)) returnURL = location.pathname + location.search + location.hash; history.pushState(null, '', path); } pageMeta(label); }
 async function openTeam(name, slug, fromRoute = false) {
   const request = gates.begin('dialog'); currentDetail = null; goEntity(entityPath('team', name, { game: slug }), name, fromRoute); showDialog(loading('Загружаем команду…'), name);
   try { const data = await api('/team' + qs({ name, game: slug }), request.signal); if (!request.current()) return; currentDetail = { type: 'team', data, loadedAt: data.updatedAt || new Date().toISOString(), refresh: () => openTeam(name, slug, true) }; renderDetail(); }
@@ -348,19 +467,21 @@ function renderDetail() {
   const p = currentDetail.data;
   if (currentDetail.type === 'team') {
     pageMeta(p.name, `${p.name}: состав, ближайшие матчи и результаты на Esports Pulse.`);
-    $('#pr').innerHTML = `<div class="ph">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="ds">${esc(p.gameName)}</div></div>${followButton(p.name, p.game)}</div><button class="mo" data-share>Поделиться ссылкой</button>${p.partial ? '<p class="ds">Некоторые данные команды не загрузились.</p>' : ''}<h4 class="sb">Состав</h4><div class="ch">${(p.players || []).map(player => `<button data-player="${esc(player.name)}" data-game="${esc(p.game)}">${esc(player.name)}${player.role ? ' · ' + esc(role(player.role)) : ''}</button>`).join('') || '<span class="ds">Состав пока не указан</span>'}</div>${p.live?.length ? `<h4 class="sb">В эфире</h4><div class="gr">${p.live.map(m => matchCard(m, 'live')).join('')}</div>` : ''}<h4 class="sb">Ближайшие матчи</h4><div class="gr">${(p.up || []).map(m => matchCard(m)).join('') || `<p class="ds">${p.unavailable?.includes('up') ? 'Расписание не удалось загрузить' : 'Нет матчей в расписании'}</p>`}</div><h4 class="sb">Последние результаты</h4><div class="gr">${(p.past || []).map(m => matchCard(m, 'past')).join('') || '<p class="ds">Нет данных</p>'}</div>`;
+    $('#pr').innerHTML = `<div class="ph">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="ds">${esc(p.gameName)}</div></div>${followButton(p.name, p.game)}</div><button class="mo" data-share>Поделиться ссылкой</button>${p.partial ? '<p class="ds">Некоторые данные команды не загрузились.</p>' : ''}<h4 class="sb">Состав</h4><div class="ch">${(p.players || []).map(player => `<button data-player="${esc(player.name)}" data-game="${esc(p.game)}">${esc(player.name)}${player.role ? ' · ' + esc(role(player.role)) : ''}</button>`).join('') || '<span class="ds">Состав пока не указан</span>'}</div>${p.live?.length ? `<h4 class="sb">В эфире</h4><div class="gr">${matchTable(p.live, 'live', false)}</div>` : ''}<h4 class="sb">Ближайшие матчи</h4><div class="gr">${matchTable(p.up || [], 'up', false) || `<p class="ds">${p.unavailable?.includes('up') ? 'Расписание не удалось загрузить' : 'Нет матчей в расписании'}</p>`}</div><h4 class="sb">Последние результаты</h4><div class="gr">${matchTable(p.past || [], 'past', false) || '<p class="ds">Нет данных</p>'}</div>`;
   } else if (currentDetail.type === 'player') {
     pageMeta(p.name, `${p.name}: команда, роль и последние матчи на Esports Pulse.`);
     const favorite = favPlayers().some(x => x.n === p.name && x.g === p.game);
-    $('#pr').innerHTML = `<div class="ph">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="ds">${esc(p.real)} · ${esc(p.gameName)}</div>${p.team ? `<button class="tl" data-team="${esc(p.team)}" data-game="${esc(p.game)}">${esc(p.team)}</button>` : '<span class="ds">Без команды</span>'}<div class="ds">Роль: ${esc(role(p.role))}</div></div><button class="fv" id="favorite-player" aria-pressed="${favorite}" aria-label="${favorite ? 'Убрать игрока из избранного' : 'Добавить игрока в избранное'}">${favorite ? '★' : '☆'}</button></div><div class="toolbar"><button class="mo" id="compare-player">Добавить к сравнению</button><button class="mo" data-share>Поделиться ссылкой</button></div>${p.stats?.length ? `<div class="sg">${p.stats.map(row => `<div><b>${esc(row[1])}</b><span>${esc(row[0])}</span></div>`).join('')}</div><p class="ds">Статистика источника; период выборки не указан.</p>` : '<p class="ds">Статистика пока недоступна.</p>'}<h4 class="sb">Последние матчи</h4>${p.history?.length ? `<div class="tw"><table><caption class="sr-only">Последние матчи ${esc(p.name)}</caption><thead><tr><th scope="col">Дата</th><th scope="col">Соперник</th><th scope="col">Турнир</th><th scope="col">Счёт</th><th scope="col">Итог</th></tr></thead><tbody>${p.history.map(m => `<tr><td>${esc(fmt(m.d))}</td><td>${esc(m.o)}</td><td>${esc(m.e)}</td><td>${hideScores ? 'Скрыт' : esc(m.sc === '0:0' ? '—' : m.sc)}</td><td class="${hideScores || m.w == null ? '' : m.w ? 'W' : 'L'}">${hideScores ? 'Скрыт' : m.w == null ? '—' : m.w ? 'Победа' : 'Поражение'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="ds">История матчей пока недоступна.</p>'}<p class="ds">Источники: PandaScore${hs(p.lp) ? `, <a href="${hs(p.lp)}" target="_blank" rel="noopener noreferrer">Liquipedia</a>` : ''}</p>`;
+    $('#pr').innerHTML = `<div class="ph">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="ds">${esc(p.real)} · ${esc(p.gameName)}</div>${p.team ? `<button class="tl" data-team="${esc(p.team)}" data-game="${esc(p.game)}">${esc(p.team)}</button>` : '<span class="ds">Без команды</span>'}<div class="ds">Роль: ${esc(role(p.role))}</div></div><button class="fv" id="favorite-player" aria-pressed="${favorite}" aria-label="${favorite ? 'Убрать игрока из избранного' : 'Добавить игрока в избранное'}">${icon('star', favorite)}</button></div><div class="toolbar"><button class="mo" id="compare-player">Добавить к сравнению</button><button class="mo" data-share>Поделиться ссылкой</button></div>${p.stats?.length ? `<div class="sg">${p.stats.map(row => `<div><b>${esc(row[1])}</b><span>${esc(row[0])}</span></div>`).join('')}</div>${p.form ? `<p class="ds">Форма за последние 10 матчей: <b>${esc(p.form)}</b> · победы–поражения.</p>` : '<p class="ds">Средние показатели за сезон, источник обновляет их раз в день.</p>'}` : '<p class="ds">Статистика пока недоступна.</p>'}${p.faceit ? `<h4 class="sb">FACEIT</h4><div class="fx-card">${p.faceit.ok && (p.faceit.level || p.faceit.elo) ? `<div class="fx-row"><span class="fx-lvl">Уровень ${esc(p.faceit.level || '—')}</span><span class="fx-elo">ELO ${esc(p.faceit.elo || '—')}</span><a class="mo" href="${hs(p.faceit.url)}" target="_blank" rel="noopener noreferrer">Профиль на FACEIT</a></div>` : `<div class="fx-row"><span class="ds">Точные уровень и ELO подтянутся, когда к проекту подключат FACEIT-ключи.</span><a class="mo" href="${hs(p.faceit.url)}" target="_blank" rel="noopener noreferrer">Найти на FACEIT</a></div>`}</div>` : ''}${p.weapons?.length ? `<h4 class="sb">Любимое оружие</h4><div class="weps">${p.weapons.map(w => `<div class="wep"><span>${esc(w.name)}</span><div class="wep-bar"><i style="width:${w.pct}%"></i></div></div>`).join('')}</div>` : ''}<h4 class="sb">Последние матчи</h4>${p.history?.length ? `<div class="tw"><table><caption class="sr-only">Последние матчи ${esc(p.name)}</caption><thead><tr><th scope="col">Дата</th><th scope="col">Соперник</th><th scope="col">Турнир</th><th scope="col">Счёт</th><th scope="col">Итог</th></tr></thead><tbody>${p.history.map(m => `<tr><td>${esc(fmt(m.d))}</td><td>${esc(m.o)}</td><td>${esc(m.e)}</td><td>${hideScores ? 'Скрыт' : esc(m.sc === '0:0' ? '—' : m.sc)}</td><td class="${hideScores || m.w == null ? '' : m.w ? 'W' : 'L'}">${hideScores ? 'Скрыт' : m.w == null ? '—' : m.w ? 'Победа' : 'Поражение'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="ds">История матчей пока недоступна.</p>'}<p class="ds">Источники: PandaScore${hs(p.lp) ? `, <a href="${hs(p.lp)}" target="_blank" rel="noopener noreferrer">Liquipedia</a>` : ''}</p>`;
     $('#favorite-player').onclick = () => { const items = favPlayers(); save('fav', favorite ? items.filter(x => !(x.n === p.name && x.g === p.game)) : [...items, { n: p.name, g: p.game }]); renderDetail(); renderPlayers(); };
     $('#compare-player').onclick = () => addComparison(p);
   } else if (currentDetail.type === 'tournament') {
-    $('#pr').innerHTML = `<h3>${esc(currentDetail.name)}</h3><button class="mo" data-share>Поделиться ссылкой</button><div class="gr">${p.map(m => matchCard(m)).join('') || '<p class="ds">Матчей пока нет</p>'}</div>`;
+    const last = Math.max(...p.filter(match => match.status === 'finished').map(match => Date.parse(match.end || match.t)).filter(Number.isFinite));
+    $('#pr').innerHTML = `<h3>${esc(currentDetail.name)}</h3>${Number.isFinite(last) ? `<p class="ds">Последний матч в списке · ${calendarDate(last)}</p>` : ''}<button class="mo" data-share>Поделиться ссылкой</button><div class="gr">${matchTable(p, 'up', false) || '<p class="ds">Матчей пока нет</p>'}</div>`;
   }
   if (currentDetail?.loadedAt) $('#pr').insertAdjacentHTML('afterbegin', `<div class="status-line"><span>Загружено в ${clockTime(currentDetail.loadedAt)}. Счёт в карточке обновляется вручную.</span><button class="mo" data-refresh-detail>Обновить</button></div>`);
 }
 let comparison = [];
+try { comparison = JSON.parse(sessionStorage.getItem('ep:comparison')) || []; } catch {}
 function addComparison(player) {
   if (comparison.some(p => p.name === player.name && p.game === player.game)) { toast('Этот игрок уже выбран.'); return; }
   if (comparison.length && comparison[0].game !== player.game) { toast('Для сравнения выберите игроков одной игры.'); return; }
@@ -370,8 +491,9 @@ function addComparison(player) {
   else { $('#dl').close(); $('#compare-tray [data-pick-player]')?.focus(); }
 }
 function renderComparisonTray() {
+  try { sessionStorage.setItem('ep:comparison', JSON.stringify(comparison)); } catch {}
   const tray = $('#compare-tray'); tray.hidden = !comparison.length;
-  tray.innerHTML = `<strong>Сравнение · ${esc(gameName(comparison[0]?.game))}</strong>${comparison.map((p, index) => `<span class="compare-slot"><span>${esc(p.name)}</span><button class="follow-team" data-remove-compare="${index}" aria-label="Убрать ${esc(p.name)} из сравнения">×</button></span>`).join('')}<button class="mo" ${comparison.length === 2 ? 'data-compare' : 'data-pick-player'}>${comparison.length === 2 ? 'Сравнить' : 'Выбрать второго игрока'}</button><button class="mo" data-clear-compare>Очистить</button>`;
+  tray.innerHTML = `<strong>Сравнение · ${esc(gameName(comparison[0]?.game))}</strong>${comparison.map((p, index) => `<span class="compare-slot"><span>${esc(p.name)}</span><button class="follow-team" data-remove-compare="${index}" aria-label="Убрать ${esc(p.name)} из сравнения">${icon('close')}</button></span>`).join('')}<button class="mo" ${comparison.length === 2 ? 'data-compare' : 'data-pick-player'}>${comparison.length === 2 ? 'Сравнить' : 'Выбрать второго игрока'}</button><button class="mo" data-clear-compare>Очистить</button>`;
 }
 function showComparison() {
   if (comparison.length !== 2) return;
@@ -392,7 +514,13 @@ async function share() {
 }
 $('#dx').onclick = () => $('#dl').close();
 $('#dl').onclick = event => { if (event.target === $('#dl')) { const r = $('#dl').getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) $('#dl').close(); } };
-$('#dl').onclose = () => { gates.cancel('dialog'); currentDetail = null; $('#pr').innerHTML = ''; pageMeta(''); if (/^\/(player|team|tournament)\//.test(location.pathname)) history.pushState(null, '', '/'); };
+$('#dl').onclose = () => { gates.cancel('dialog'); currentDetail = null; $('#pr').innerHTML = ''; pageMeta(''); if (/^\/(player|team|tournament)\//.test(location.pathname)) history.replaceState(null, '', returnURL); };
+function renderTicker() {
+  const host = $('#live-ticker'); if (!host) return;
+  const items = live.filter(m => matchKind(m) === 'live').slice(0, 14);
+  host.hidden = !items.length;
+  host.innerHTML = items.length ? `<div class="ticker-track">` + items.map(m => `<a class="ticker-item" href="/match.html?id=${encodeURIComponent(m.id)}&game=${encodeURIComponent(m.slug || '')}"><span class="ticker-dot" aria-hidden="true"></span><b>${esc(m.a)} <span class="ticker-score">${esc(m.x ?? '—')}:${esc(m.y ?? '—')}</span> ${esc(m.b)}</b><span class="ticker-ev">${esc(m.event || gameName(m.slug))}</span></a>`).join('') + `</div>` : '';
+}
 function route() {
   const match = location.pathname.match(/^\/(player|team|tournament)\/([^/]+)\/?$/);
   if (!match) { gates.cancel('dialog'); if ($('#dl').open) $('#dl').close(); return; }
@@ -404,35 +532,302 @@ function route() {
 }
 addEventListener('popstate', route);
 
-const reloaders = { news: loadNews, live: loadLive, schedule: loadSchedule, favorites: loadFavorites, tournaments: loadTournaments, players: loadPlayers, search: () => searchPlayers(searchQuery, searchAll) };
+function linkGame() {
+  const selected = store('game') || 'all';
+  document.querySelectorAll('[data-game-link]').forEach(link => {
+    const url = new URL(link.href);
+    if (game === 'all' && selected === 'all') url.searchParams.delete('game');
+    else url.searchParams.set('game', game);
+    link.href = url.pathname + url.search;
+  });
+}
+function syncFilters() {
+  if (/^\/(player|team|tournament)\//.test(location.pathname)) return;
+  const search = $('#match-search') ? filterSearch({ game, tab, period: periods[tab], query: $('#match-search').value }) : qs({ game });
+  const params = new URLSearchParams(search);
+  if (new URLSearchParams(location.search).has('account')) params.set('account', 'login');
+  returnURL = location.pathname + '?' + params + location.hash;
+  history.replaceState(null, '', returnURL);
+}
+function renderOverview() {
+  const host = $('#spotlight');
+  if (!host) return;
+  const online = navigator.onLine !== false;
+  const match = live.find(m => game === 'all' || m.slug === game);
+  if (match) {
+    matches.set(String(match.id), match);
+    const hidden = hideScores && !revealed.has(String(match.id));
+    const team = (name, img) => `<button class="feature-team" data-team="${esc(name)}" data-game="${esc(match.slug)}">${hs(img) ? `<img class="team-logo" src="${hs(img)}" alt="" width="48" height="48">` : ''}<span>${esc(name)}</span></button>`;
+    replaceMarkup(host, `<div class="feature-match"><div class="feature-heading"><span class="status-label is-live">${liveState.error || !online ? 'Последние данные' : 'Сейчас играют'}</span><span>${esc(gameName(match.slug))}${match.bo ? ' · Bo' + esc(match.bo) : ''}</span></div><p class="feature-event">${esc(match.event)}</p><div class="feature-score">${team(match.a, match.aImg)}<strong>${hidden ? '— : —' : `${esc(match.x ?? '—')} <span>:</span> ${esc(match.y ?? '—')}`}</strong>${team(match.b, match.bImg)}</div><div class="feature-bottom"><span>${liveState.updated ? 'Обновлено ' + clockTime(liveState.updated) : ''}</span>${hidden ? `<button class="text-link" data-reveal="${esc(match.id)}">Показать счёт ${icon('right')}</button>` : hs(match.stream) ? `<a class="text-link" href="${hs(match.stream)}" target="_blank" rel="noopener noreferrer">Открыть трансляцию ${icon('external')}</a>` : `<a class="text-link" href="#matches">Все матчи ${icon('right')}</a>`}</div></div>`);
+    return;
+  }
+  const status = liveState.loading ? 'Проверяем эфир…' : !online ? 'Вы офлайн' : liveState.error ? 'Эфир временно недоступен'
+    : liveState.partial ? 'Данные об эфире неполные' : 'Сейчас нет матчей в эфире';
+  const action = liveState.error ? retry('live') : `<button class="text-link" type="button" data-upcoming>Ближайшие матчи ${icon('right')}</button>`;
+  replaceMarkup(host, `<div class="spotlight-copy"><span class="eyebrow">${esc(gameName(game))}</span><h2>${status}</h2>${liveState.loading ? '<div class="spotlight-progress" aria-hidden="true"></div>' : action}</div>`);
+}
+function openNews(item) {
+  if (!item) return;
+  gates.cancel('dialog'); currentDetail = null;
+  const saved = arrayStore('bk').some(n => n.link === item.link);
+  showDialog(`<article class="reader"><p class="eyebrow">${esc(item.src)} · ${esc(fmt(item.date))}</p><h2>${esc(title(item))}</h2>${hs(item.img) ? `<img src="${hs(item.img)}" alt="" width="720" height="400" referrerpolicy="no-referrer">` : ''}<p class="reader-summary">${esc(summary(item) || 'Этот источник не передал краткое описание. Полный материал доступен по ссылке ниже.')}</p>${!original && item.tt ? '<p class="ds">Автоматический перевод. Формулировки могут быть неточными — сверяйтесь с оригиналом.</p>' : ''}<div class="reader-actions"><a class="bt" href="${hs(item.link)}" target="_blank" rel="noopener noreferrer">Читать у ${esc(item.src)} ${icon('external')}</a><button class="mo" id="reader-save" aria-pressed="${saved}">${icon('bookmark', saved)}${saved ? 'Сохранено' : 'Сохранить'}</button><button class="mo" id="reader-share">${icon('share')}Поделиться</button></div><p class="ds">Краткое описание из RSS. Полный текст и права на публикацию принадлежат источнику.</p></article>`, 'Кратко о новости');
+  $('#reader-save').onclick = () => { const items = arrayStore('bk'); save('bk', items.some(n => n.link === item.link) ? items.filter(n => n.link !== item.link) : [...items, item]); renderNews(); openNews(item); $('#reader-save')?.focus(); };
+  $('#reader-share').onclick = async () => {
+    const url = safeURL(item.link); if (!url) return;
+    try { if (navigator.share) await navigator.share({ title: title(item), url }); else { await navigator.clipboard.writeText(url); toast('Ссылка на первоисточник скопирована'); } }
+    catch (error) { if (error.name !== 'AbortError') toast('Используйте ссылку на источник'); }
+  };
+}
+function backupData() {
+  return { ft: normalizeTeams(store('ft')), fav: arrayStore('fav'), bk: arrayStore('bk'), game: store('game') || game, th: store('th'), hideScores: store('hideScores') === true, orig: store('orig') === true, compact: store('compact') === true };
+}
+function applyAccountState(data) {
+  const previousGame = game, previousTeams = JSON.stringify(followed);
+  for (const [key, value] of Object.entries(data)) store(key, value);
+  followed = normalizeTeams(data.ft); hideScores = data.hideScores; original = data.orig;
+  game = readFilters(location.search, document.body.dataset.game || data.game).game;
+  if (data.th) { D.dataset.theme = data.th; try { localStorage.setItem('th', JSON.stringify(data.th)); } catch (e) {} } else { try { let lt = localStorage.getItem('th'); try { lt = JSON.parse(lt); } catch (e) {} if (['light', 'dark'].includes(lt)) D.dataset.theme = lt; } catch (e) {} }
+  D.dataset.compact = String(data.compact); if ($('#hide-scores')) $('#hide-scores').checked = hideScores; revealed.clear();
+  themeLabel(); renderMatches(); renderNews(); renderPlayers(); renderFavorites(); renderOverview(); renderDetail();
+  if (game !== previousGame) updateGame();
+  else if ($('#myw') && previousTeams !== JSON.stringify(followed)) loadFavorites();
+}
+function downloadFile(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type })), a = document.createElement('a');
+  a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function preferences() {
+  gates.cancel('dialog'); currentDetail = null;
+  showDialog(`<div class="settings"><p class="eyebrow">Ваш Esports Pulse</p><h2>Удобно по-своему</h2><p class="ds">Войдите в аккаунт через кнопку в шапке, чтобы синхронизировать настройки и избранное между устройствами.</p><label class="settings-row"><span>Компактные карточки матчей<small>Больше встреч на одном экране</small></span><input id="compact-mode" type="checkbox" ${store('compact') ? 'checked' : ''}></label><label class="settings-row"><span>Скрывать результаты<small>Счёт раскроется только по вашему нажатию</small></span><input id="settings-spoilers" type="checkbox" ${hideScores ? 'checked' : ''}></label><div class="settings-row"><span>Ваши сохранения<small>${followed.length} команд · ${favPlayers().length} игроков · ${arrayStore('bk').length} новостей</small></span>${icon('bookmark')}</div><h3>Перенести на другое устройство</h3><p>Аккаунт синхронизирует сохранения автоматически. Для отдельной резервной копии скачайте JSON-файл. При импорте избранное объединится, настройки оформления будут заменены.</p><div class="settings-actions"><button class="mo" id="export-data">${icon('share')}Скачать копию</button><button class="mo" id="import-data">Загрузить копию</button></div><p class="ds">Файл содержит ваши подписки и сохранённые ссылки. Храните его у себя.</p><a href="/privacy.html">Как хранятся данные →</a></div>`, 'Настройки и сохранения');
+  $('#compact-mode').onchange = e => { save('compact', e.target.checked); D.dataset.compact = String(e.target.checked); };
+  $('#settings-spoilers').onchange = e => setScoresHidden(e.target.checked);
+  $('#export-data').onclick = () => { downloadFile(`esports-pulse-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'esports-pulse', version: 1, exportedAt: new Date().toISOString(), data: backupData() }, null, 2), 'application/json'); toast('Резервная копия скачана'); };
+  $('#import-data').onclick = () => $('#restore-file').click();
+}
+function initExperience() {
+  D.dataset.compact = String(store('compact') === true);
+  $('#preferences').innerHTML = icon('settings'); $('#preferences').onclick = preferences;
+  $('#restore-file').onchange = async event => {
+    const file = event.target.files[0]; if (!file) return;
+    try {
+      if (file.size > 2_000_000) throw new Error('Файл слишком большой. Максимум 2 МБ');
+      const imported = validateBackup(JSON.parse(await file.text()));
+      const result = mergeBackup(validateBackup({ app: 'esports-pulse', version: 1, data: backupData() }), imported);
+      const previous = Object.fromEntries(Object.keys(result).map(key => [key, localStorage.getItem(key)]));
+      try { for (const [key, value] of Object.entries(result)) localStorage.setItem(key, JSON.stringify(value)); }
+      catch (error) { for (const [key, value] of Object.entries(previous)) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch {} } throw new Error('В браузере не хватает места для импорта'); }
+      applyAccountState(result); dispatchEvent(new Event('ep:changed')); toast('Сохранения объединены');
+    } catch (error) { toast(error instanceof SyntaxError ? 'Не удалось прочитать JSON-файл' : error.message); }
+    event.target.value = '';
+  };
+  let installPrompt;
+  addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; $('#install-app').hidden = false; });
+  $('#install-app').onclick = async () => { if (!installPrompt) return; await installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('#install-app').hidden = true; };
+  addEventListener('appinstalled', () => { $('#install-app').hidden = true; toast('Esports Pulse установлен'); });
+  const shareButton = $('[data-share-filters]');
+  if (shareButton) { shareButton.hidden = false; shareButton.insertAdjacentHTML('afterbegin', icon('share')); }
+  document.addEventListener('keydown', event => {
+    const search = $('#match-search, #nq, #q');
+    if (search && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !document.querySelector('dialog[open]') && !event.target.closest('input, textarea, select, [contenteditable="true"]')) {
+      event.preventDefault(); search.focus();
+    }
+  });
+}
+
+const reloaders = { news: loadNews, live: loadLive, schedule: loadSchedule, favorites: loadFavorites, tournaments: loadTournaments, players: loadPlayers, popular: loadPopular, search: () => searchPlayers(searchQuery, searchAll) };
+let matchData = null;
+async function loadMatchPage() {
+  const root = $('#match-root'); if (!root) return;
+  const params = new URLSearchParams(location.search), id = params.get('id');
+  if (!id) { matchData = null; root.innerHTML = stateBox('Матч не найден', 'Откройте матч из списка в разделе «Матчи».'); return; }
+  root.innerHTML = loading('Загружаем матч…');
+  try {
+    const data = await api('/match' + qs({ id, game: params.get('game') || '' }));
+    matchData = data; renderMatchPage(data);
+  } catch {
+    root.innerHTML = stateBox('Не удалось загрузить матч', 'Попробуйте позже или откройте матч из списка.') + '<p class="load-more"><button class="mo" data-reload-match>Обновить</button></p>';
+  }
+}
+function renderMatchPage(data) {
+  const root = $('#match-root'); if (!root || !data || !data.match) return;
+  const m = data.match;
+  matches.set(String(m.id), m);
+  const kind = matchKind(m, 'up');
+  const statusText = kind === 'live' ? 'Идёт сейчас' : kind === 'past' ? 'Завершён' : kind === 'canceled' ? 'Отменён' : kind === 'postponed' ? 'Перенесён' : 'Ещё не начался';
+  document.title = `${m.a} – ${m.b} | Esports Pulse`;
+  const crumb = $('#match-crumb'); if (crumb) crumb.textContent = `${m.a} – ${m.b}`;
+  const mt = $('#match-title'); if (mt) mt.textContent = `${m.a} – ${m.b}`;
+  const teamBlock = (name, image, rev) => `<div class="mp-team${rev ? ' rev' : ''}">${hs(image) ? `<img src="${hs(image)}" alt="" width="48" height="48">` : `<span class="mp-team-fallback" aria-hidden="true">${esc((name || '?')[0])}</span>`}<button class="tl" data-team="${esc(name)}" data-game="${esc(m.slug)}">${esc(name)}</button>${followButton(name, m.slug)}</div>`;
+  const hidden = hideScores && !revealed.has(String(m.id)) && (kind === 'live' || kind === 'past');
+  const series = (data.series || []).filter(s => s.winner || s.type || s.n);
+  const rosters = (data.rosters || []).filter(r => r.team && r.players && r.players.length);
+  root.innerHTML = `<div class="mp-head"><div><span class="status-label${kind === 'live' ? ' is-live' : ''}">${statusText}</span><h2>${esc(m.event || 'Турнир уточняется')}</h2><p class="ds">${esc(m.game || gameName(m.slug))}${m.bo ? ' · Bo' + esc(m.bo) : ''} · ${esc(fmt(m.t))}</p></div><div class="mp-actions">${kind === 'live' && hs(m.stream) ? `<a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">${icon('play')}Трансляция</a>` : ''}${!hidden && (kind === 'live' || kind === 'past') ? `<button class="mo" data-reveal="${esc(m.id)}">${hideScores ? 'Показать счёт' : 'Скрыть счёт'}</button>` : ''}${kind === 'up' ? `<button class="mo" data-calendar="${esc(m.id)}">${icon('calendar')}В календарь</button>` : ''}</div></div><div class="mp-score">${teamBlock(m.a, m.aImg, false)}<div class="mp-num">${hidden ? '<i>— : —</i>' : `<b>${esc(m.x ?? '—')} : ${esc(m.y ?? '—')}</b>`}</div>${teamBlock(m.b, m.bImg, true)}</div>${hidden ? '<p class="ds">Счёт скрыт по настройке «Без спойлеров».</p>' : ''}${series.length ? `<h3 class="sb">Серия</h3><table class="mtab mp-series"><thead><tr><th>Игра</th><th>Победитель</th></tr></thead><tbody>${series.map(s => `<tr><td>${esc(s.type || ('Карта ' + s.n))}</td><td>${esc(s.winner || '—')}</td></tr>`).join('')}</tbody></table>` : ''}${rosters.length ? `<h3 class="sb">Составы</h3><div class="mp-rosters">${rosters.map(r => `<section><h4><button class="tl" data-team="${esc(r.team)}" data-game="${esc(m.slug)}">${esc(r.team)}</button></h4><ul class="mp-roster">${r.players.map(p => `<li>${hs(p.img) ? `<img src="${hs(p.img)}" alt="" loading="lazy" width="24" height="24">` : ''}<span>${esc(p.name)}</span>${p.role ? `<span class="ds">${esc(p.role)}</span>` : ''}</li>`).join('')}</ul></section>`).join('')}</div>` : '<p class="ds">Составы команд пока не опубликованы.</p>'}<p class="ds mp-note">Данные: PandaScore · время указано в вашем часовом поясе.</p>`;
+}
 document.addEventListener('click', event => {
+  if (event.target.closest('#main-nav a') || !event.target.closest('header')) setMenu(false);
   const button = event.target.closest('button, a'); if (!button) return; const d = button.dataset;
   if (d.retry) reloaders[d.retry]?.();
+  else if (d.reloadMatch) loadMatchPage();
   else if (d.follow) changeFollow(d.follow, d.game || '');
   else if (d.team) openTeam(d.team, d.game || '');
   else if (d.player) openPlayer(d.player, d.game || '', d.roster || '');
   else if (d.tournament) openTournament(d.tournament);
   else if (d.calendar) downloadCalendar(matches.get(d.calendar));
   else if (d.watch) watch(d.watch);
-  else if ('reveal' in d) { revealed.add(d.reveal); renderMatches(); renderFavorites(); renderDetail(); }
-  else if ('upcoming' in d) { tab = 'up'; loadSchedule(true); }
+  else if ('reveal' in d) { revealed.add(d.reveal); renderMatches(); renderFavorites(); renderDetail(); renderOverview(); if (matchData) renderMatchPage(matchData); }
+  else if ('upcoming' in d) { tab = 'up'; syncFilters(); loadSchedule(true); $('#matches').scrollIntoView({ block: 'start' }); }
   else if ('moreMatches' in d) loadSchedule(false, true);
+  else if ('expandMatches' in d) { matchLimit += 6; renderMatches(); }
   else if ('morePlayers' in d) loadPlayers(false, true);
   else if ('searchAll' in d) searchPlayers(searchQuery, true);
   else if ('share' in d) share();
+  else if ('readNews' in d) openNews(newsList()[Number(d.readNews)]);
+  else if ('shareFilters' in d) { syncFilters(); share(); }
   else if ('refreshDetail' in d) currentDetail?.refresh?.();
   else if ('removeCompare' in d) { comparison.splice(Number(d.removeCompare), 1); renderComparisonTray(); }
   else if ('clearCompare' in d) { comparison = []; renderComparisonTray(); }
   else if ('compare' in d) showComparison();
-  else if ('pickPlayer' in d) { $('#dl').close(); $('#q').value = ''; searchPlayers(''); selectGame(comparison[0].game); $('#players').scrollIntoView({ block: 'start' }); $('#q').focus(); }
+  else if ('pickPlayer' in d) {
+    if (!$('#q')) { location.assign('/players.html' + qs({ game: comparison[0].game }) + '#q'); return; }
+    $('#dl').close(); $('#q').value = ''; searchPlayers(''); selectGame(comparison[0].game); $('#players').scrollIntoView({ block: 'start' }); $('#q').focus();
+  }
 });
-addEventListener('offline', () => { toast('Вы офлайн. Загруженные данные могут быть устаревшими.'); for (const s of [liveState, scheduleState, newsState, tourState, favoriteState]) s.error = true; renderMatches(); renderNews(); renderFavorites(); renderTournaments(); });
-addEventListener('online', () => { toast('Соединение восстановлено. Обновляем данные.'); loadLive(); loadSchedule(); loadNews(); loadTournaments(); loadFavorites(); });
-addEventListener('visibilitychange', () => { if (document.hidden) clearInterval(heroTimer); else { renderHero(); if (!liveState.updated || Date.now() - Date.parse(liveState.updated) > 30000) loadLive(); } });
-setInterval(() => { if (!document.hidden && !liveState.loading && navigator.onLine !== false) loadLive(); }, 30000);
-setInterval(() => { if (!document.hidden && navigator.onLine !== false) { if (!scheduleState.loading && schedulePage === 1) loadSchedule(); if (!favoriteState.loading) loadFavorites(); } }, 300000);
-renderGames(); renderComparisonTray(); loadNews(); loadLive(); loadSchedule(); loadTournaments(); loadPlayers(); loadFavorites(); route();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+const onMatchPage = !!$('#mg');
+const needsLive = () => onMatchPage && (tab === 'live' || !!$('#spotlight'));
+function loadCurrentPage() {
+  if (legacyRedirect) return;
+  if (page === 'match') loadMatchPage();
+  if (onMatchPage && tab !== 'live') loadSchedule();
+  if (needsLive()) loadLive();
+  if ($('#ng')) loadNews();
+  if ($('#trg')) loadTournaments();
+  if ($('#pg')) loadPlayers();
+  if ($('#myw')) loadFavorites();
+}
+function refreshLive() {
+  if (needsLive() && !document.hidden && navigator.onLine !== false && !liveState.loading
+    && (!liveState.updated || Date.now() - Date.parse(liveState.updated) >= 30000)) loadLive();
+}
+addEventListener('offline', () => {
+  toast('Вы офлайн. Загруженные данные могут быть устаревшими.');
+  for (const s of [liveState, scheduleState, newsState, tourState, favoriteState]) s.error = true;
+  renderMatches(); renderNews(); renderFavorites(); renderTournaments(); renderOverview();
+});
+addEventListener('online', () => { toast('Соединение восстановлено.'); loadCurrentPage(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { refreshLive(); if ($('#trg') && !tourState.loading) renderTournaments(); }
+});
+if (onMatchPage) setInterval(refreshLive, 30000);
+if (page === 'match') setInterval(() => { if (!document.hidden && navigator.onLine !== false) loadMatchPage(); }, 60000);
+if (onMatchPage || $('#myw') || $('#trg')) setInterval(() => {
+  if (document.hidden || navigator.onLine === false) return;
+  if (onMatchPage && tab !== 'live' && !scheduleState.loading && schedulePage === 1) loadSchedule();
+  if ($('#myw') && !favoriteState.loading) loadFavorites();
+  if ($('#trg') && !tourState.loading) loadTournaments();
+}, 300000);
+initExperience();
+renderGames(); linkGame(); renderComparisonTray(); renderFavorites(); loadCurrentPage(); route();
+addEventListener('pageshow', event => { if (event.persisted) { applyAccountState(backupData()); refreshLive(); } });
+let accountModule;
+function loadAccount() {
+  accountModule ??= import('./account.js').then(({ initAccount }) => initAccount({ getState: backupData, applyState: applyAccountState, notify: toast }))
+    .catch(error => { accountModule = null; throw error; });
+  return accountModule;
+}
+const accountButton = $('#account-button');
+accountButton.onclick = event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  loadAccount().then(() => accountButton.click()).catch(() => toast('Вход временно недоступен. Попробуйте ещё раз.'));
+};
+const afterLoad = callback => {
+  const schedule = () => typeof requestIdleCallback === 'function' ? requestIdleCallback(callback, { timeout: 2000 }) : setTimeout(callback, 200);
+  if (document.readyState === 'complete') schedule(); else addEventListener('load', schedule, { once: true });
+};
+if (new URLSearchParams(location.search).has('account')) loadAccount().catch(() => toast('Вход временно недоступен.'));
+else if (store('ep_account_meta')) afterLoad(() => loadAccount().catch(() => {}));
+if ('serviceWorker' in navigator && location.protocol === 'https:') afterLoad(() => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {}));
 // Optional public Cloudflare Web Analytics beacon token.
 const CF_TOKEN = '';
 if (CF_TOKEN) { const script = document.createElement('script'); script.defer = true; script.src = 'https://static.cloudflareinsights.com/beacon.min.js'; script.dataset.cfBeacon = JSON.stringify({ token: CF_TOKEN }); document.head.append(script); }
+
+/* ===== EP-DRAWER-V3 JS ===== */
+if(!window.__epUI3){window.__epUI3=1;
+(function(){
+ try{
+  if(!document.getElementById("ep-bg")){var b=document.createElement("div");b.id="ep-bg";b.className="ep-bg";document.body.appendChild(b);}
+  /* scrolled outline */
+  var onS=function(){document.documentElement.classList.toggle("ep-scrolled",window.scrollY>8);};
+  window.addEventListener("scroll",onS,{passive:true});onS();
+  /* empty interactive-button safety net */
+  var fixLabels=function(){
+    document.querySelectorAll("a,button").forEach(function(el){
+      if(el.offsetParent===null)return;
+      if(el.querySelector("svg,img,canvas"))return;
+      if((el.textContent||"").trim())return;
+      var lab=el.getAttribute("data-label")||el.getAttribute("title")||el.getAttribute("aria-label");
+      if(lab){lab=lab.trim();if(lab&&!el.closest(".ep-drawer")&&el.id!=="tg"&&el.id!=="menu-toggle"){var s=document.createElement("span");s.textContent=lab;el.appendChild(s);}}
+    });
+  };
+  fixLabels();setTimeout(fixLabels,900);
+  /* FAQ smooth animation (owns the toggle; blocks old handlers via capture) */
+  var openFaq=function(ans,trigger){
+    if(ans.dataset.epState==="open")return;
+    ans.dataset.epState="open";trigger.setAttribute("aria-expanded","true");
+    var det=ans.closest("details");if(det)det.open=true;
+    var d=ans.style.display;ans.style.display="block";ans.style.overflow="hidden";
+    var h=ans.scrollHeight;ans.classList.add("ep-collapsing");
+    var a1=ans.animate([{height:"0px",opacity:0},{height:h+"px",opacity:1}],{duration:380,easing:"cubic-bezier(.25,1,.35,1)"});
+    a1.onfinish=function(){ans.style.height="";ans.style.overflow="";ans.classList.remove("ep-collapsing");};
+  };
+  var closeFaq=function(ans,trigger){
+    if(ans.dataset.epState!=="open")return;
+    ans.dataset.epState="";trigger.setAttribute("aria-expanded","false");
+    var h=ans.scrollHeight;ans.style.overflow="hidden";ans.classList.add("ep-collapsing");
+    var a1=ans.animate([{height:h+"px",opacity:1},{height:"0px",opacity:0}],{duration:320,easing:"cubic-bezier(.4,0,.2,1)"});
+    a1.onfinish=function(){ans.style.display="none";ans.style.overflow="";ans.classList.remove("ep-collapsing");var det=ans.closest("details");if(det)det.open=false;};
+  };
+  document.querySelectorAll(".faq-section").forEach(function(sec){
+    var answers=sec.querySelectorAll('[class*="faq-a"],[class*="faq-ans"],[class*="faq-body"],[class*="faq-content"],[class*="faq-panel"],[class*="answer"],details>p');
+    answers.forEach(function(ans){
+      if(ans.dataset.epBound)return;ans.dataset.epBound="1";
+      if(!ans.dataset.epState)ans.dataset.epState=ans.offsetParent?"open":"";
+      if(!ans.dataset.epState)ans.style.display=ans.dataset.epState==="open"?"":"none";
+      var trig=ans.parentElement&&ans.parentElement.querySelector("button,summary,[class*='faq-q'],[class*='question'],[role='button'],h3,h4")||ans.previousElementSibling;
+      if(!trig)return;
+      trig.addEventListener("click",function(e){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(ans.dataset.epState==="open")closeFaq(ans,trig);else openFaq(ans,trig);
+      },true);
+    });
+  });
+  /* mobile drawer: menu + account + theme/settings from the left */
+  var drawer=document.createElement("aside");drawer.id="epDrawer";drawer.className="ep-drawer";drawer.setAttribute("aria-hidden","true");drawer.setAttribute("aria-label","Меню");
+  drawer.innerHTML='<div class="ep-drawer-head"><strong>Esports Pulse</strong><button type="button" class="ep-drawer-close" aria-label="Закрыть меню">&times;</button></div><nav class="ep-drawer-nav"></nav>';
+  var scrim=document.createElement("div");scrim.className="ep-scrim";scrim.setAttribute("aria-hidden","true");
+  document.body.appendChild(drawer);document.body.appendChild(scrim);
+  var navBox=drawer.querySelector(".ep-drawer-nav");
+  var mainNav=document.getElementById("main-nav");
+  if(mainNav){
+    var links=mainNav.querySelectorAll("a");
+    if(links.length){links.forEach(function(a){var c=a.cloneNode(true);c.addEventListener("click",function(){closeDrawer();});navBox.appendChild(c);});}
+    else navBox.innerHTML=mainNav.innerHTML;
+  }
+  var sep=document.createElement("div");sep.className="ep-sep";navBox.appendChild(sep);
+  var accBtn=document.getElementById("account-button");
+  if(accBtn){var ab=document.createElement("button");ab.type="button";ab.className="ep-accent";ab.textContent=(accBtn.textContent||"Личный кабинет").trim()||"Личный кабинет";
+    ab.addEventListener("click",function(){closeDrawer();setTimeout(function(){accBtn.click();},60);});navBox.appendChild(ab);}
+  var tg=document.getElementById("tg");
+  if(tg){var tb=document.createElement("button");tb.type="button";tb.textContent=(tg.getAttribute("title")||tg.getAttribute("aria-label")||"Сменить тему");
+    tb.addEventListener("click",function(){tg.click();});navBox.appendChild(tb);}
+  var openDrawer=function(){drawer.classList.add("open");scrim.classList.add("show");drawer.setAttribute("aria-hidden","false");document.body.style.overflow="hidden";};
+  var closeDrawer=function(){if(!drawer.classList.contains("open"))return;drawer.classList.remove("open");scrim.classList.remove("show");drawer.setAttribute("aria-hidden","true");document.body.style.overflow="";};
+  window.epCloseDrawer=closeDrawer;
+  var mt=document.getElementById("menu-toggle");
+  if(mt)mt.addEventListener("click",function(e){e.preventDefault();e.stopImmediatePropagation();openDrawer();},true);
+  drawer.querySelector(".ep-drawer-close").addEventListener("click",closeDrawer);
+  scrim.addEventListener("click",closeDrawer);
+  document.addEventListener("keydown",function(e){if(e.key==="Escape")closeDrawer();});
+ }catch(err){console.warn("EP-DRAWER-V3",err);}
+})();
+}

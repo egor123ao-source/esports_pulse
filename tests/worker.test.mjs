@@ -142,6 +142,48 @@ test('tournaments accepts multiple selected games and preserves empty successful
   assert.deepEqual(result.items, []);
 });
 
+test('tournaments do not mark stale undated qualifiers as live and expose the last known match date', async t => {
+  const old = '2025-04-24T15:10:00Z', last = '2025-04-24T17:30:00Z';
+  const running = new Date(Date.now() - 3600000).toISOString();
+  const future = new Date(Date.now() + 86400000).toISOString();
+  const { fetch } = await setup(t, url => json(url.pathname.endsWith('running') ? [
+    { id: 16560, name: 'RLCS MENA Raleigh Major Open Qualifier 4 2025', begin_at: old, end_at: null, matches: [{ status: 'finished', begin_at: old, end_at: last }, { status: 'running', begin_at: old }] },
+    { id: 2, begin_at: running, end_at: null, matches: [{ status: 'running', begin_at: running }] },
+    { id: 3, begin_at: old, end_at: last },
+    { id: 4, begin_at: running, end_at: future },
+  ] : [{ id: 5, begin_at: future, end_at: null }]));
+  const { items } = await (await fetch('/tournaments?game=rl&meta=1')).json();
+  assert.deepEqual(items.map(item => item.s), ['unknown', 'run', 'past', 'run', 'up']);
+  assert.equal(items[0].lastMatchAt, last);
+});
+
+test('schedule can request only the active tab upstream', async t => {
+  const { fetch, calls } = await setup(t, () => json([]));
+  assert.equal((await fetch('/schedule?game=rl&kind=past')).status, 200);
+  assert.deepEqual(calls.map(url => url.pathname), ['/rl/matches/past']);
+  assert.equal((await fetch('/schedule?kind=invalid')).status, 400);
+});
+
+test('news discards unrelated articles from mixed feeds before sending titles for translation', async t => {
+  const rss = (slug, title, category = '') => `<item><link>https://www.dexerto.com/${slug}</link><title><![CDATA[${title}]]></title><category>${category}</category></item>`;
+  const feed = '<rss><channel>'
+    + rss('gta/upcoming-release', 'GTA 6 on PS5 Pro', 'Esports')
+    + rss('anime/one-piece-spoilers', 'One Piece chapter spoilers')
+    + rss('roblox/anime-bundle-codes', 'Steal an Anime Bundle codes')
+    + rss('counter-strike/roster-change', 'Team Spirit announces CS2 roster change')
+    + rss('valorant/feature', 'A long road back for Alex', 'Valorant Esports')
+    + '</channel></rss>';
+  t.mock.method(globalThis, 'fetch', url => new Response(new URL(url).hostname === 'www.dexerto.com' ? feed : '<rss><channel></channel></rss>'));
+  const worker = (await import(new URL('../worker.js', import.meta.url).href + '?test=' + (++moduleId))).default;
+  const texts = [], jobs = [];
+  const response = await worker.fetch(request('/news'), { AI: { run: async (_, { text }) => { texts.push(text); return { translated_text: text }; } } }, { waitUntil(job) { jobs.push(job); } });
+  const data = await response.json();
+  await Promise.all(jobs);
+  assert.deepEqual(data.items.map(item => item.title), ['Team Spirit announces CS2 roster change', 'A long road back for Alex']);
+  assert.deepEqual(texts, data.items.map(item => item.title));
+  assert.equal(data.status.find(source => source.src === 'Dexerto').n, 2);
+});
+
 test('complete tournament failure returns 502 and is not cached as a successful empty list', async t => {
   let healthy = false;
   const { fetch, calls } = await setup(t, () => healthy ? json([]) : new Response('Unavailable', { status: 503 }));
@@ -388,4 +430,41 @@ test('a recovered live aggregate never extends the expiry of an older successful
   await fetch('/live?meta=1');
   assert.equal(calls.length, 4);
   assert.equal(calls.at(-1).searchParams.get('page'), '1');
+});
+
+test('match detail normalizes the match, derives the series from map games, and adds team rosters', async t => {
+  const { fetch, calls } = await setup(t, url => {
+    if (url.pathname === '/csgo/matches/42') return json({ ...fixture(42), status: 'finished',
+      results: [{ team_id: 101, score: 2 }, { team_id: 202, score: 1 }],
+      games: [{ winner: { id: 101, name: 'Team A' }, map: { name: 'Mirage' } }, { winner: { id: 202, name: 'Team B' }, map: { name: 'Inferno' } }, { winner: { id: 101, name: 'Team A' }, map: { name: 'Dust2' } }] });
+    if (url.pathname === '/teams/101') return json({ id: 101, name: 'Team A', players: [{ name: 'Player A', role: 'AWPer', image_url: 'https://images.example.test/pa.png' }] });
+    if (url.pathname === '/teams/202') return json({ id: 202, name: 'Team B', players: [] });
+    return assert.fail('Unexpected upstream path: ' + url.pathname);
+  });
+  const data = await (await fetch('/match?id=42&game=csgo')).json();
+  assert.equal(data.match.a, 'Team A');
+  assert.equal(data.match.b, 'Team B');
+  assert.equal(data.match.x, 2);
+  assert.equal(data.match.y, 1);
+  assert.equal(data.series.length, 3);
+  assert.deepEqual(data.series[1], { n: 2, type: 'Inferno', winner: 'Team B' });
+  assert.deepEqual(data.series[2], { n: 3, type: 'Dust2', winner: 'Team A' });
+  assert.equal(data.rosters[0].team, 'Team A');
+  assert.deepEqual(data.rosters[0].players[0], { name: 'Player A', role: 'AWPer', img: 'https://images.example.test/pa.png' });
+  assert.deepEqual(calls.map(u => u.pathname).sort(), ['/csgo/matches/42', '/teams/101', '/teams/202']);
+});
+
+test('match detail degrades gracefully when team rosters fail and rejects invalid ids without upstream requests', async t => {
+  const { fetch, calls } = await setup(t, url => url.pathname === '/matches/7'
+    ? json(fixture(7))
+    : new Response('Unavailable', { status: 503 }));
+  const data = await (await fetch('/match?id=7')).json();
+  assert.deepEqual(data.series, []);
+  assert.deepEqual(data.rosters, []);
+  assert.equal(data.match.a, 'Team A');
+  const before = calls.length;
+  assert.equal((await fetch('/match?id=0')).status, 400);
+  assert.equal((await fetch('/match')).status, 400);
+  assert.equal((await fetch('/match?id=abc')).status, 400);
+  assert.equal(calls.length, before, 'Invalid ids must not request upstream');
 });

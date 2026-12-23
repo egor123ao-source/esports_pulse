@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PUBLIC_ASSETS as PUBLIC_FILES } from './public-assets.mjs';
+import { proxyData } from './api-proxy.mjs';
+import accountHandler from '../api/account.js';
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Явный список публичных файлов не позволяет случайно отдать конфиги и секреты.
@@ -19,11 +21,13 @@ export function publicFileForUrl(rawUrl) {
 
 export function createPreviewServer({ root = PROJECT_ROOT } = {}) {
   return createServer(async (request, response) => {
+    if (request.url.split('?')[0] === '/api/account') { await accountHandler(request, response); return; }
     if (!['GET', 'HEAD'].includes(request.method)) {
       response.writeHead(405, { Allow: 'GET, HEAD' });
       response.end();
       return;
     }
+    if (request.url.startsWith('/api/')) { await proxyData(request, response); return; }
     const filename = publicFileForUrl(request.url);
     if (!filename) {
       response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });

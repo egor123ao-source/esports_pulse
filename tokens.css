@@ -1,0 +1,45 @@
+/* Esports Pulse design tokens. Dark is the default identity; light is an override. */
+:root {
+  color-scheme: dark;
+  --bg: #0e1012;
+  --cd: #15181b;
+  --raised: #1d2126;
+  --sunk: #101315;
+  --bd: #2b3138;
+  --bd-strong: #3d444c;
+  --tx: #e8eaec;
+  --tx-muted: #9aa4ad;
+  --tx-faint: #6d7780;
+  --accent: #56d189;
+  --accent-ink: #06130b;
+  --accent-soft: rgba(86, 209, 137, 0.14);
+  --live: #e5534b;
+  --win: #56d189;
+  --loss: #e5534b;
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --overlay: rgba(4, 6, 8, 0.62);
+  --shadow: 0 10px 32px rgba(0, 0, 0, 0.42);
+  --font-ui: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+  --font-brand: "Unbounded", var(--font-ui);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --cd: #ffffff;
+  --raised: #e9ebe9;
+  --sunk: #eef0ee;
+  --bd: #d7dbd7;
+  --bd-strong: #b9c0bb;
+  --tx: #17191b;
+  --tx-muted: #57616a;
+  --tx-faint: #79838c;
+  --accent: #1c7c4a;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(28, 124, 74, 0.12);
+  --live: #c62f2f;
+  --win: #1c7c4a;
+  --loss: #c62f2f;
+  --overlay: rgba(20, 24, 26, 0.42);
+  --shadow: 0 10px 28px rgba(20, 26, 24, 0.16);
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { escapeHTML, newsMatchesGame, safeURL } from '../app-core.js';
+import { escapeHTML, icon, newsMatchesGame, safeURL } from '../app-core.js';
 
 // Execute the actual news renderer without network requests or app startup.
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
@@ -12,7 +12,7 @@ function section(start, end) {
   return source.slice(from, to);
 }
 const renderer = section('function chips(', 'function replaceMarkup(')
-  + section('function newsList(', 'function renderHero(');
+  + section('function newsList(', 'async function loadNews(');
 
 // A small DOM double models node identity, replacement, attributes and handlers.
 class Element {
@@ -43,22 +43,21 @@ class Element {
 function harness() {
   const nodes = Object.fromEntries(['nf', 'nq', 'ng', 'news-status', 'news-more'].map(id => [id, new Element()]));
   const select = selector => nodes[selector.slice(1)] || Object.values(nodes).map(node => node.querySelector(selector)).find(Boolean) || null;
-  let saved = [], heroRenders = 0;
+  let saved = [];
   const context = vm.createContext({
-    $: select, document: { createElement: () => new Element() }, esc: escapeHTML,
+    $: select, document: { createElement: () => new Element() }, esc: escapeHTML, icon,
     hs: value => escapeHTML(safeURL(value)), newsMatchesGame, game: 'all',
     news: Array.from({ length: 8 }, (_, i) => ({ title: `CS2 original ${i}`, tt: `CS2 перевод ${i}`, src: i % 2 ? 'HLTV' : 'Dexerto', link: `https://example.com/news/${i}` })),
     newsSource: 'Все', newsLimit: 6, original: false, newsState: {},
     arrayStore: () => saved,
     save: (key, value) => { if (key === 'bk') saved = value; },
     statusMarkup: () => '', ago: () => 'сейчас', loading: () => 'Загрузка', stateBox: title => title,
-    renderHero: () => { heroRenders++; },
   });
   vm.runInContext('const title = n => !original && n.tt ? n.tt : n.title; const summary = n => n.sum || "";', context);
   vm.runInContext(renderer, context);
   const render = () => vm.runInContext('renderNews()', context);
   const languages = () => nodes.nf.children.filter(button => /^Показать (оригинал|перевод)$/.test(button.textContent));
-  return { nodes, context, render, languages, heroRenders: () => heroRenders };
+  return { nodes, context, render, languages };
 }
 
 test('news rerenders keep exactly one language control, including search and pagination', () => {
@@ -81,7 +80,6 @@ test('language toggle keeps its node and alternates label, pressed state and art
     assert.equal(control.getAttribute('aria-pressed'), String(original));
     assert.match(h.nodes.ng.innerHTML, original ? /CS2 original 0/ : /CS2 перевод 0/);
   }
-  assert.equal(h.heroRenders(), 10);
 });
 
 test('changing sources and saved count rebuilds filters with one working language control', () => {

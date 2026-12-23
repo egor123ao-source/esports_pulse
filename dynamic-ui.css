@@ -1,0 +1,126 @@
+@property --dy-a{syntax:"<angle>";inherits:false;initial-value:0deg}
+:root{--dy-e:cubic-bezier(.16,1,.3,1);--dy-g:linear-gradient(90deg,#22d3ee,#a78bfa,#f472b6,#22d3ee)}
+body{animation:dyP .5s var(--dy-e) both}
+@keyframes dyP{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#dyProgress{position:fixed;top:0;left:0;height:2px;width:0;z-index:9999;background:var(--dy-g);background-size:200% 100%;animation:dyG 3s linear infinite;box-shadow:0 0 12px rgba(167,139,250,.55)}
+.dy-orbs{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.dy-orbs i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.13;animation:dyF 16s ease-in-out infinite alternate}
+@keyframes dyF{to{transform:translate3d(6vw,-4vh,0) scale(1.15)}}
+@keyframes dyG{to{background-position:200% center}}
+.dy-reveal{opacity:0;transform:translateY(22px) scale(.985);transition:opacity .7s var(--dy-e),transform .7s var(--dy-e);transition-delay:var(--dy-d,0ms);will-change:opacity,transform}
+.dy-reveal.dy-in{opacity:1;transform:none}
+.dy-spot{position:relative}
+.dy-spot::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(220px circle at var(--mx,50%) var(--my,50%),rgba(148,163,255,.15),transparent 60%);opacity:0;transition:opacity .35s;pointer-events:none}
+.dy-spot:hover::after{opacity:1}
+.dy-lift{transition:transform .35s var(--dy-e),box-shadow .35s}
+.dy-lift:hover{transform:translateY(-4px);box-shadow:0 14px 40px -18px rgba(0,0,0,.5)}
+.dy-beam{position:relative}
+.dy-beam::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:conic-gradient(from var(--dy-a,0deg),transparent 0 70%,#22d3ee 85%,#a78bfa 92%,transparent);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:dyA 4s linear infinite;opacity:0;transition:opacity .4s;pointer-events:none}
+.dy-beam:hover::before{opacity:1}
+@keyframes dyA{to{--dy-a:360deg}}
+.dy-grad{background:var(--dy-g);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:dyG 6s linear infinite}
+.dy-split .dy-w{display:inline-block;overflow:hidden;vertical-align:top}
+.dy-split .dy-w>i{display:inline-block;font-style:inherit;transform:translateY(110%);transition:transform .6s var(--dy-e);transition-delay:var(--dy-d,0ms)}
+.dy-split.dy-in .dy-w>i{transform:none}
+.dy-marquee{overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.dy-marquee-track{display:flex;gap:2.5rem;width:max-content;animation:dyM var(--dy-speed,40s) linear infinite}
+.dy-marquee:hover .dy-marquee-track{animation-play-state:paused}
+@keyframes dyM{to{transform:translateX(-50%)}}
+.dy-skel{position:relative;overflow:hidden;background:rgba(148,163,184,.08)}
+.dy-skel::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.09) 50%,transparent 80%);transform:translateX(-100%);animation:dyS 1.4s infinite}
+@keyframes dyS{to{transform:translateX(100%)}}
+.dy-btn{position:relative;overflow:hidden}
+.dy-btn::before{content:"";position:absolute;top:0;left:-130%;width:60%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.18),transparent);transform:skewX(-20deg);transition:left .6s var(--dy-e)}
+.dy-btn:hover::before{left:140%}
+.dy-tabs{position:relative}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.dy-reveal,.dy-split .dy-w>i{opacity:1;transform:none}}
+
+/* === v2 additions === */
+@keyframes dyRow{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes dyTick{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
+.toast.on{animation:dyToast .38s var(--dy-e)}
+@keyframes dyToast{0%{opacity:0;transform:translate(-50%,14px) scale(.96)}60%{transform:translate(-50%,-3px) scale(1.01)}100%{opacity:1;transform:translate(-50%,0) scale(1)}}
+dialog[open]{animation:dyDlg .32s var(--dy-e)}
+@keyframes dyDlg{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+.load-placeholder{position:relative;overflow:hidden}
+.load-placeholder::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(86,209,137,.08) 50%,transparent 70%);animation:dyShimmer 1.6s linear infinite}
+.ch .on{animation:dyChip .4s var(--dy-e)}
+@keyframes dyChip{0%{transform:scale(.92)}55%{transform:scale(1.06)}100%{transform:scale(1)}}
+.dy-ink{position:absolute;bottom:2px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent),#7ee2a8);box-shadow:none;transition:left .35s var(--dy-e),width .35s var(--dy-e),opacity .25s;pointer-events:none;opacity:0}
+.dy-ink.on{opacity:1}
+.ch{position:relative}
+.home-title{background:linear-gradient(100deg,var(--tx) 30%,var(--accent) 50%,var(--tx) 70%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:dyGrad 7s linear infinite}
+@keyframes dyGrad{to{background-position:-220% 0}}
+.dy-wipe{position:fixed;inset:0;z-index:9998;pointer-events:none;background:linear-gradient(135deg,#56d189,#7c4dff);transform:scaleY(0);transform-origin:bottom;opacity:1}
+.dy-wipe.go{animation:dyWipe .55s var(--dy-e) forwards}
+@keyframes dyWipe{to{transform:scaleY(1)}}
+@media (prefers-reduced-motion:reduce){.toast.on,dialog[open],.ch .on,.home-title{animation:none}.home-title{-webkit-text-fill-color:var(--tx);background:none}}
+/*#DY-V3*/
+/* --- v3: header always framed, richer bg, mobile left drawers, faq --- */
+html{background:var(--bg);scroll-padding-top:var(--header-h,84px)}
+body{overflow-x:hidden;
+ background:
+  radial-gradient(1100px 480px at 82% -8%, rgba(124,77,255,.10), transparent 62%),
+  radial-gradient(950px 430px at 4% -4%, rgba(86,209,137,.09), transparent 58%),
+  radial-gradient(760px 760px at 110% 108%, rgba(86,209,137,.05), transparent 60%),
+  linear-gradient(rgba(232,234,236,.022) 1px, transparent 1px),
+  linear-gradient(90deg, rgba(232,234,236,.022) 1px, transparent 1px),
+  var(--bg);
+ background-size:auto,auto,auto,46px 46px,46px 46px,auto}
+header{position:fixed!important;top:0;left:0;right:0;z-index:90;
+ background:color-mix(in srgb, var(--cd) 88%, transparent);
+ -webkit-backdrop-filter:blur(12px) saturate(1.2);backdrop-filter:blur(12px) saturate(1.2);
+ border-bottom:1px solid var(--bd);
+ box-shadow:0 10px 30px -18px rgba(0,0,0,.75);
+ transition:box-shadow .25s ease,border-color .25s ease}
+header.dy-scrolled{border-bottom-color:var(--bd-strong);box-shadow:0 14px 34px -16px rgba(0,0,0,.9)}
+.site-footer{position:relative;z-index:3}
+/* buttons: text must never be covered by decorative layers */
+.btn,.dy-btn,.text-link,button{isolation:isolate}
+.btn::before,.dy-btn::before,.btn::after,.dy-btn::after{z-index:-1!important}
+.btn>*,.dy-btn>*{position:relative;z-index:1}
+.btn:empty::after,.dy-btn:empty::after{content:attr(data-label);z-index:1}
+/* FAQ smooth */
+.faq-section details,.qa details{transition:border-color .25s ease}
+details dy-anim,[data-dy-faq]{overflow:clip}
+/* mobile: menu + dialogs open from the LEFT */
+@media (max-width:760px){
+ #main-nav{position:fixed!important;top:0;left:0;bottom:0;height:100dvh;width:min(320px,86vw);max-width:86vw;
+  display:flex!important;flex-direction:column;gap:2px;padding:78px 14px 22px;margin:0;
+  background:var(--cd);border:0;border-right:1px solid var(--bd);border-radius:0 16px 16px 0;
+  box-shadow:16px 0 48px -14px rgba(0,0,0,.8);
+  transform:translateX(-103%);transition:transform .34s cubic-bezier(.2,.7,.2,1);
+  overflow-y:auto;-webkit-overflow-scrolling:touch;z-index:95}
+ #main-nav.open{transform:translateX(0)}
+ body.nav-open{overflow:hidden}
+ dialog{position:fixed;left:0;right:auto;top:0;bottom:0;margin:0;height:100dvh;max-height:100dvh;
+  width:min(344px,90vw);max-width:90vw;border-radius:0 18px 18px 0;border-left:0;
+  transform:translateX(-103%);opacity:0;
+  transition:transform .32s cubic-bezier(.2,.7,.2,1),opacity .32s ease}
+ dialog[open]{transform:translateX(0);opacity:1}
+ @starting-style{dialog[open]{transform:translateX(-103%);opacity:0}}
+}
+@media (prefers-reduced-motion: reduce){
+ #main-nav,dialog{transition:none}
+}
+
+/* === v3.1: light theme polish — pure white canvas, softer layers === */
+:root[data-theme="light"] body{
+ background:
+  radial-gradient(1100px 480px at 85% -8%,rgba(86,209,137,.10),transparent 62%),
+  radial-gradient(900px 420px at -10% 12%,rgba(124,77,255,.07),transparent 60%),
+  radial-gradient(760px 520px at 50% 118%,rgba(120,225,193,.07),transparent 62%),
+  linear-gradient(180deg,#ffffff 0%,#f8faf9 100%);
+ background-size:auto,auto,auto,auto}
+:root[data-theme="light"] .dy-orbs i{opacity:.05;filter:blur(70px)}
+:root[data-theme="light"] .dy-spot::before{background:radial-gradient(650px 420px at var(--mx,50%) var(--my,40%),rgba(86,209,137,.08),transparent 70%)}
+:root[data-theme="light"] .dy-spot::after{opacity:.35}
+:root[data-theme="light"] .dy-grid{
+ background-image:
+  linear-gradient(rgba(23,25,27,.030) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(23,25,27,.030) 1px,transparent 1px);
+ -webkit-mask-image:radial-gradient(120% 90% at 50% 0%,#000 55%,transparent 100%);
+ mask-image:radial-gradient(120% 90% at 50% 0%,#000 55%,transparent 100%)}
+:root[data-theme="light"] header{background:color-mix(in srgb,#ffffff 86%,transparent);box-shadow:0 10px 24px -18px rgba(23,25,27,.35)}
+:root[data-theme="light"] header.dy-scrolled{box-shadow:0 14px 30px -18px rgba(23,25,27,.45)}
+:root[data-theme="light"] .card,.panel{box-shadow:0 1px 2px rgba(23,25,27,.05),0 8px 24px -18px rgba(23,25,27,.18)}
