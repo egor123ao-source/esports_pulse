@@ -936,110 +936,27 @@ initExperience();
 renderGames(); linkGame(); renderComparisonTray(); renderFavorites(); loadCurrentPage(); route();
 addEventListener('pageshow', event => { if (event.persisted) { applyAccountState(backupData()); refreshLive(); } });
 
-/* ============ ГЛОБАЛЬНЫЙ БЫСТРЫЙ ПОИСК (Ctrl+K) ============ */
-// Индексируются сущности, уже загруженные на странице, плюс живой поиск игроков через /players.
-// Маршруты команд/игроков/турниров — SPA-роуты, матчи — matches.html?id=.
-(() => {
-  // Если на текущей странице нет кнопки/диалога (не index.html) — внедряем их, чтобы поиск работал везде.
-  let btn = document.getElementById('quick-search');
-  if (!btn) {
-    const actions = document.querySelector('.header-actions') || document.querySelector('header');
-    if (actions) { btn = document.createElement('button'); btn.id = 'quick-search'; btn.className = 'icon-button'; btn.type = 'button'; btn.setAttribute('aria-label', 'Быстрый поиск'); btn.title = 'Быстрый поиск (Ctrl+K)'; actions.prepend(btn); }
-  }
-  let modal = document.getElementById('quick-search-modal');
-  if (!modal && btn) {
-    modal = document.createElement('dialog'); modal.id = 'quick-search-modal'; modal.className = 'qs'; modal.setAttribute('aria-label', 'Быстрый поиск');
-    modal.innerHTML = '<div class="qs-box"><input id="quick-search-input" class="qs-input" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск: команды, игроки, турниры, матчи…" aria-label="Поисковый запрос" aria-controls="quick-search-results"><div id="quick-search-results" class="qs-results" role="listbox" aria-label="Результаты поиска"></div><p class="qs-hint"><kbd>↑</kbd><kbd>↓</kbd> навигация · <kbd>Enter</kbd> открыть · <kbd>Esc</kbd> закрыть</p></div>';
-    document.body.appendChild(modal);
-  }
-  if (!btn || !modal) return;
-  const input = modal.querySelector('#quick-search-input'), results = modal.querySelector('#quick-search-results');
-  let flat = [], cursor = 0, seq = 0;
-
-  const norm = v => String(v ?? '').toLowerCase().trim();
-  const teamRoute = (name, slug) => entityPath('team', name, slug ? { game: slug } : {});
-  const playerRoute = (name, slug, team) => entityPath('player', name, { ...(slug ? { game: slug } : {}), ...(team ? { team } : {}) });
-  const tourRoute = id => entityPath('tournament', id);
-  const matchRoute = id => '/matches.html?id=' + encodeURIComponent(id);
-
-  function collect() {
-    const out = [];
-    // Резерв игроков, подгруженный при открытии (если на странице ещё нет списка)
-    for (const p of playersBuffer) { if (p && p.name) out.push({ kind: 'Игрок', label: p.name, sub: p.team ? `${p.team} · игрок` : 'Игрок', hay: norm(`${p.name} ${p.team || ''}`), go: () => { location.href = playerRoute(p.name, p.game, p.team); } }); }
-    // Матчи (Map id->match)
-    try { matches.forEach(m => { if (!m || !m.id) return; const t = norm(`${m.a} ${m.b} ${m.event || ''}`); out.push({ kind: 'Матч', label: `${m.a || 'TBD'} — ${m.b || 'TBD'}`, sub: m.event || 'Матч', hay: t + ' ' + norm(m.win), go: () => { location.href = matchRoute(m.id); } }); }); } catch {}
-    // Игроки (массив players)
-    (players || []).forEach(p => { if (!p || !p.name) return; out.push({ kind: 'Игрок', label: p.name, sub: p.team ? `${p.team} · игрок` : 'Игрок', hay: norm(`${p.name} ${p.team || ''}`), go: () => { location.href = playerRoute(p.name, p.game, p.team); } }); });
-    // Турниры (массив tournaments)
-    (tournaments || []).forEach(t => { if (!t || !t.id) return; out.push({ kind: 'Турнир', label: t.name || `Турнир #${t.id}`, sub: 'Турнир', hay: norm(t.name), go: () => { location.href = tourRoute(t.id); } }); });
-    // Дедупликация по «вид+метка», чтобы игрок из массива players и из резерва не задвоился.
-    const seen = new Set(); return out.filter(it => { const key = it.kind + '::' + it.label.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; });
-  }
-
-  function rank(items, q) {
-    const s = norm(q); if (!s) return [];
-    const scored = [];
-    for (const it of items) {
-      const h = it.hay || norm(it.label); const idx = h.indexOf(s);
-      if (idx < 0) continue;
-      const score = (idx === 0 ? 0 : 1) + Math.floor(idx / 32);
-      scored.push({ it, score });
-    }
-    scored.sort((a, b) => a.score - b.score);
-    return scored.slice(0, 24).map(x => x.it);
-  }
-
-  // Живая подгрузка игроков: /players фильтрует только по team, не по имени, поэтому
-  // подтягиваем первую страницу при открытии, чтобы расширить локальный индекс.
-  let playersBuffer = [];
-  async function primePlayers() {
-    try { const data = await api('/players', undefined); playersBuffer = (Array.isArray(data) ? data : data.items || []).slice(0, 60); } catch { playersBuffer = []; }
-  }
-
-  function render(list) {
-    flat = list; cursor = Math.min(cursor, Math.max(0, list.length - 1));
-    if (!list.length) { results.innerHTML = '<div class="qs-empty">Ничего не найдено. Попробуйте другой запрос.</div>'; return; }
-    let html = '', lastKind = '', gi = 0;
-    for (const it of list) {
-      if (it.kind !== lastKind) { html += `<div class="qs-group">${esc(it.kind)}</div>`; lastKind = it.kind; }
-      html += `<button type="button" role="option" class="qs-row${gi === cursor ? ' is-active' : ''}" data-gi="${gi}" aria-selected="${gi === cursor}"><span class="qs-kind">${esc(it.kind)}</span><span class="qs-text"><span class="qs-label">${esc(it.label)}</span><span class="qs-sub">${esc(it.sub || '')}</span></span></button>`;
-      gi++;
-    }
-    results.innerHTML = html;
-  }
-
-  function move(d) { if (!flat.length) return; cursor = (cursor + d + flat.length) % flat.length; render(flat); const el = results.querySelector(`[data-gi="${cursor}"]`); el?.scrollIntoView({ block: 'nearest' }); }
-  function choose(i) { const it = flat[i]; if (it) { modal.close(); try { it.go(); } catch {} } }
-
-  let deb;
-  function update() {
-    const q = input.value;
-    if (!q.trim()) { render([]); return; }
-    const my = ++seq; render(rank(collect(), q));
-    // Дебаунс на случай быстрой печати: перерисовываем с учётом игрового буфера
-    clearTimeout(deb);
-    deb = setTimeout(() => { if (my === seq && playersBuffer.length && input.value === q) render(rank(collect(), q)); }, 160);
-  }
-
-  function open() { modal.showModal(); input.value = ''; render([]); cursor = 0; setTimeout(() => input.focus(), 30); if (!playersBuffer.length) primePlayers(); }
-  btn.addEventListener('click', open);
-  modal.addEventListener('close', () => { seq++; clearTimeout(deb); });
-  input.addEventListener('input', update);
-  results.addEventListener('click', e => { const row = e.target.closest('[data-gi]'); if (row) choose(Number(row.dataset.gi)); });
-  modal.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (flat.length) choose(cursor); }
-    else if (e.key === 'Escape') { e.preventDefault(); modal.close(); }
+// Глобальный поиск живёт в отдельном quick-search.js, который подключается на всех HTML-страницах.
+// На страницах с app.js (index, matches, players, …) поиску передаются живые данные.
+if (window.EPQuickSearch?.init) {
+  window.EP_SP_NAV = true;
+  window.EPQuickSearch.init({
+    getLive: () => {
+      const out = { matches: [], players: [], tournaments: [] };
+      try {
+        out.matches = (typeof live !== 'undefined' && Array.isArray(live)) ? live : [];
+        out.players = (typeof players !== 'undefined' && Array.isArray(players)) ? players : (typeof playersBuffer !== 'undefined' && Array.isArray(playersBuffer) ? playersBuffer : []);
+        out.tournaments = (typeof tournaments !== 'undefined' && Array.isArray(tournaments)) ? tournaments : [];
+      } catch {}
+      return out;
+    },
   });
-  // Глобальный шорткат: Ctrl+K или /
-  document.addEventListener('keydown', e => {
-    const tag = (document.activeElement?.tagName || '').toLowerCase();
-    const typing = tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!modal.open) open(); return; }
-    if (e.key === '/' && !typing && !modal.open) { e.preventDefault(); open(); }
-  });
-})();
+}
+
+// Статические страницы могут загрузиться без app.js — поиск всё равно инициализируется в quick-search.js.
+if (!window.EPQuickSearch?.isMounted && document.readyState === 'loading') {
+  addEventListener('DOMContentLoaded', () => { if (!window.EPQuickSearch?.isMounted) { const s = document.createElement('script'); s.src = '/quick-search.js'; s.defer = true; document.head.appendChild(s); } });
+}
 
 let accountModule;
 function loadAccount() {

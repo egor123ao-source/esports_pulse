@@ -96,6 +96,10 @@ function fillLabels(root){
   (root||document).querySelectorAll('button, a.btn, .btn, .dy-btn').forEach(b=>{
     if((b.textContent||'').trim())return;
     if(b.querySelector('svg,img'))return;      // icon-only is intentional
+    // .icon-button squares (quick search, prefs, theme, menu) are icon-only BY DESIGN:
+    // pouring their aria-label/title into a 32x32 box wrapped the label to 3 lines and
+    // overlapped the account button in the header (prod bug, screenshots 2026-12-27).
+    if(b.matches('.icon-button')||b.hasAttribute('data-icon-only')||(b.closest&&b.closest('[data-icon-only]')))return;
     const lab=(b.getAttribute('data-label')||b.getAttribute('aria-label')||b.getAttribute('title')||'').trim();
     if(lab)b.textContent=lab;
     else if(b.closest('[data-dy-label-fallback]'))b.textContent='OK';
