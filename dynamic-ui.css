@@ -67,9 +67,8 @@ body{overflow-x:hidden;
   linear-gradient(90deg, rgba(232,234,236,.022) 1px, transparent 1px),
   var(--bg);
  background-size:auto,auto,auto,46px 46px,46px 46px,auto}
-header{position:fixed!important;top:0;left:0;right:0;z-index:90;
- background:color-mix(in srgb, var(--cd) 88%, transparent);
- -webkit-backdrop-filter:blur(12px) saturate(1.2);backdrop-filter:blur(12px) saturate(1.2);
+header{position:sticky!important;top:0;left:0;right:0;z-index:100;
+ background:var(--cd);
  border-bottom:1px solid var(--bd);
  box-shadow:0 10px 30px -18px rgba(0,0,0,.75);
  transition:box-shadow .25s ease,border-color .25s ease}

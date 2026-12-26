@@ -13,3 +13,25 @@ dist/
 
 .vercel
 .env*
+
+# Системный/временный мусор (не проект) — не должен попасть в репозиторий
+AppData/
+Microsoft/
+npm-cache/
+_gh_main/
+scratch/
+replica/
+_served_app.js
+shots-404/
+com.vercel.cli/
+Cursor/
+Google/
+
+# Локальные инструменты и артефакты окружения
+.cache/
+.chrome-shot-profile/
+.playwright-cli/
+ms-playwright/
+.koda/
+.cursor/
+.vscode/

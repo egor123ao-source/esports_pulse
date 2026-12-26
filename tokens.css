@@ -1,5 +1,6 @@
 /* Esports Pulse design tokens. Dark is the default identity; light is an override. */
 :root {
+  --cal-sel: #0e8fd0;
   color-scheme: dark;
   --bg: #0e1012;
   --cd: #15181b;
@@ -24,6 +25,7 @@
   --font-brand: "Unbounded", var(--font-ui);
 }
 [data-theme="light"] {
+  --cal-sel: #0b7fbe;
   color-scheme: light;
   --bg: #ffffff;
   --cd: #ffffff;

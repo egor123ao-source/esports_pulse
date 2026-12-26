@@ -49,6 +49,7 @@
       <a href="/guides.html">Гайды</a>
     </nav>
     <div class="header-actions">
+      <button id="quick-search" class="icon-button" type="button" aria-label="Быстрый поиск" title="Быстрый поиск (Ctrl+K)"></button>
       <a id="account-button" class="account-button" href="/?account=login" aria-label="Войти в аккаунт"><span class="account-button-text">Войти</span><svg class="account-button-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></a>
       <button id="preferences" class="icon-button" type="button" aria-label="Настройки и сохранения" title="Настройки и сохранения"></button>
       <button id="tg" type="button" aria-label="Сменить тему" title="Сменить тему"></button>
@@ -71,6 +72,7 @@
         <div class="toolbar">
           <input class="sr" id="match-search" type="search" placeholder="Поиск матча" aria-label="Поиск команды или турнира в матчах" autocomplete="off">
           <label class="check-label spoiler-control"><input type="checkbox" id="hide-scores">Без спойлеров</label>
+          <label class="check-label stream-control"><input type="checkbox" id="only-stream">Только с трансляцией</label>
         </div>
       </div>
       <div class="ch" id="match-days" role="group" aria-label="Период расписания"></div>
@@ -85,6 +87,13 @@
   <dialog id="dl" aria-label="Подробности">
     <div class="dialog-actions"><button class="mo" id="dx" type="button">Закрыть</button></div>
     <div id="pr"></div>
+  </dialog>
+  <dialog id="quick-search-modal" class="qs" aria-label="Быстрый поиск">
+    <div class="qs-box">
+      <input id="quick-search-input" class="qs-input" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск: команды, игроки, турниры, матчи…" aria-label="Поисковый запрос" aria-controls="quick-search-results">
+      <div id="quick-search-results" class="qs-results" role="listbox" aria-label="Результаты поиска"></div>
+      <p class="qs-hint"><kbd>↑</kbd><kbd>↓</kbd> навигация · <kbd>Enter</kbd> открыть · <kbd>Esc</kbd> закрыть</p>
+    </div>
   </dialog>
   <footer>
     <a class="footer-brand" href="#main">Esports Pulse</a>

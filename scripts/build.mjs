@@ -29,7 +29,7 @@ export async function buildSite(projectRoot = PROJECT_ROOT) {
       if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Public asset must be a regular file: ${name}`);
       return [name, await readFile(source)];
     }
-    throw new Error(`Missing public asset: ${name}`);
+    throw Object.assign(new Error(`Missing public asset: ${name}`), { code: 'ENOENT' });
   }));
   await rm(output, { recursive: true, force: true });
   await mkdir(output);

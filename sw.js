@@ -1,22 +1,45 @@
-// Сеть в приоритете: офлайн-кэш хранит оболочку, но не подменяет свежие данные API.
-const VERSION = 'ep-v11';
+// Network-First: свежая статика (HTML/JS/CSS) всегда берётся из сети,
+// кэш — только офлайн-подстраховка. API здесь не кэшируется вовсе:
+// его кэшированием на бэкенде занимается worker.js (см. тесты worker.test.mjs).
+const VERSION = 'ep-v18';
 const SHELL_CACHE = VERSION;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
-const SHELL = ['/', '/index.html', '/styles.css', '/tokens.css', '/fonts.css', '/match.html', '/404.html', '/app.js', '/app-core.js', '/experience-core.js', '/editorial-data.js', '/theme.js', '/icon.svg'];
+const SHELL = [
+  '/', '/index.html', '/styles.css', '/tokens.css', '/fonts.css',
+  '/match.html', '/matches.html', '/players.html', '/tournaments.html',
+  '/news.html', '/guides.html', '/favorites.html', '/about.html', '/privacy.html',
+  '/cs2.html', '/dota2.html', '/lol.html', '/valorant.html', '/rocket-league.html',
+  '/404.html', '/icon.svg',
+  '/app.js', '/app-core.js', '/experience-core.js', '/editorial-data.js', '/theme.js',
+  '/dynamic-ui.js', '/dynamic-ui.css', '/ep-ui.js', '/account.js', '/account-store.js', '/content.js',
+];
 const MAX_RUNTIME_ENTRIES = 60;
+const NETWORK_TIMEOUT_MS = 5000;
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(SHELL_CACHE)
-    .then(cache => cache.addAll(SHELL))
+  // Кэшируем файлы по одному, а не одним addAll(): раньше одна недоступная
+  // страница в момент деплоя роняла установку новой версии целиком, и
+  // клиенты навсегда оставались на старом кэше. Теперь недостающий файл
+  // просто пропускаем, а версия поднимается в любом случае.
+  event.waitUntil(Promise.all(SHELL.map(path =>
+    caches.open(SHELL_CACHE).then(cache => cache.add(path).catch(() => {}))))
     .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
+  // Удаляем кэши всех прошлых версий и перехватываем уже открытые вкладки,
+  // чтобы новая версия применилась у пользователей автоматически, без Ctrl+F5.
   event.waitUntil(caches.keys()
     .then(keys => Promise.all(keys
       .filter(key => key.startsWith('ep-') && ![SHELL_CACHE, RUNTIME_CACHE].includes(key))
       .map(key => caches.delete(key))))
     .then(() => self.clients.claim()));
+});
+
+// Страница может попросить применить новую версию немедленно (например,
+// после показа баннера «вышло обновление»).
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 async function remember(request, response) {
@@ -56,10 +79,29 @@ async function offlineResponse(request) {
   });
 }
 
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('network-timeout')), ms)),
+  ]);
+}
+
+async function networkFirst(request, event) {
+  const network = fetch(request);
+  // Как только сеть ответит, обновляем кэш — даже если страница уже
+  // получила ответ из кэша по таймауту; в следующий раз отдадим свежее.
+  event.waitUntil(network.then(response => remember(request, response)).catch(() => {}));
+  try {
+    return await withTimeout(network, NETWORK_TIMEOUT_MS);
+  } catch {
+    // Сети нет или она висит: отдаём кэш/офлайн-заглушку, не вися на запросе.
+    return offlineResponse(request);
+  }
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin || new URL(request.url).pathname.startsWith('/api/')) return;
-  const network = fetch(request);
-  event.waitUntil(network.then(response => remember(request, response)).catch(() => {}));
-  event.respondWith(network.catch(() => offlineResponse(request)));
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  event.respondWith(networkFirst(request, event));
 });

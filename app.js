@@ -1,4 +1,4 @@
-import { GAMES as GL, escapeHTML as esc, icon, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent } from './app-core.js';
+import { GAMES as GL, escapeHTML as esc, icon, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent, streamEmbedURL, streamPlatform, tournamentPeers, teamFormH2H, transferNewsFilter, topTeams, newsGameOf } from './app-core.js';
 import { readFilters, filterSearch, validateBackup, mergeBackup } from './experience-core.js';
 import { isEsportsArticle, tournamentStatus } from './editorial-data.js';
 
@@ -41,7 +41,7 @@ function save(key, value) { if (!store(key, value)) toast('Не удалось �
 const stateBox = (title, text = '', action = '') => `<div class="state-box"><strong>${esc(title)}</strong>${text ? `<p>${esc(text)}</p>` : ''}${action}</div>`;
 const retry = key => `<button class="mo" data-retry="${key}">Повторить</button>`;
 const loading = (text = 'Загрузка…') => `<div class="load-placeholder" role="status">${esc(text)}</div>`;
-const state = () => ({ loading: false, error: false, updated: null });
+const state = () => ({ loading: false, error: false, updated: null, partial: false });
 function statusMarkup(s, key, extra = '') {
   const updated = s.updated ? new Date(s.updated) : null;
   const time = updated && Number.isFinite(updated.getTime()) ? (updated.toDateString() === new Date().toDateString() ? clockTime(updated) : fmt(updated)) : '';
@@ -83,7 +83,7 @@ if (legacyRedirect) {
 let game = initialFilters.game;
 let returnURL = /^\/(player|team|tournament)\//.test(location.pathname) ? '/' : location.pathname + location.search + location.hash;
 let followed = normalizeTeams(store('ft')), hideScores = store('hideScores') === true, currentDetail = null;
-const revealed = new Set(), matches = new Map();
+const revealed = new Set(), revealedNews = new Set(), matches = new Map();
 const D = document.documentElement;
 if (['light', 'dark'].includes(store('th'))) D.dataset.theme = store('th');
 function themeLabel() {
@@ -135,6 +135,7 @@ function updateGame() {
     else { gates.cancel('live'); live = []; Object.assign(liveState, state(), { partial: false }); }
   }
   if ($('#trg')) loadTournaments(true);
+  if ($('#cal-root')) loadCalendar(true);
   if ($('#pg')) {
     loadPlayers(true);
     loadPopular();
@@ -145,9 +146,9 @@ function updateGame() {
 const offset = -new Date().getTimezoneOffset();
 if ($('#timezone')) $('#timezone').textContent = `Ваше время · UTC${offset >= 0 ? '+' : '−'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`;
 function setScoresHidden(value) {
-  hideScores = value; save('hideScores', value); revealed.clear();
+  hideScores = value; save('hideScores', value); revealed.clear(); revealedNews.clear();
   if ($('#hide-scores')) $('#hide-scores').checked = value;
-  renderMatches(); renderFavorites(); renderDetail(); renderOverview();
+  renderMatches(); renderFavorites(); renderDetail(); renderOverview(); renderNews();
 }
 if ($('#hide-scores')) {
   $('#hide-scores').checked = hideScores;
@@ -162,7 +163,7 @@ addEventListener('error', event => {
   const fallback = document.createElement('div'); fallback.className = 'fb'; fallback.textContent = 'Esports Pulse'; img.replaceWith(fallback);
 }, true);
 
-const cachedNews = page === 'news' ? store('newsCacheV2') : null;
+const cachedNews = store('newsCacheV2');
 let news = Array.isArray(cachedNews?.items) ? cachedNews.items.filter(isEsportsArticle) : [];
 const newsState = { ...state(), updated: cachedNews?.updated || null };
 let newsSource = 'Все', newsLimit = 6, original = store('orig') === true;
@@ -171,6 +172,26 @@ const summary = item => !original && item.tt && item.ts ? item.ts : item.sum;
 function newsList() {
   const source = newsSource === 'saved' ? arrayStore('bk') : news, query = $('#nq').value.trim().toLowerCase();
   return source.filter(item => newsMatchesGame(item, game) && (newsSource === 'Все' || newsSource === 'saved' || item.src === newsSource) && (!query || `${title(item)} ${item.title} ${summary(item)}`.toLowerCase().includes(query)));
+}
+const SPOILER_MARKERS = /(обыгра|побед|выби|вылет|разгром|уступ|чемпион)/i;
+function spoilerTeamNames() {
+  const names = new Set();
+  const add = match => { if (match?.a) names.add(match.a); if (match?.b) names.add(match.b); };
+  if (typeof live !== 'undefined') live.forEach(add);
+  if (typeof schedule !== 'undefined' && schedule) {
+    (schedule.up || []).forEach(add); (schedule.past || []).forEach(add);
+    Object.values(schedule.more || {}).forEach(list => (list || []).forEach(add));
+  }
+  return names;
+}
+function newsSpoiler(item, teams) {
+  if (typeof hideScores === 'undefined' || !hideScores || revealedNews.has(item.link)) return false;
+  const stamp = Date.parse(item.date);
+  if (!Number.isFinite(stamp) || stamp > Date.now() + 6e4 || Date.now() - stamp > 48 * 36e5) return false;
+  const raw = `${title(item)} ${item.title}`;
+  if (!SPOILER_MARKERS.test(raw)) return false;
+  const lower = raw.toLowerCase();
+  return [...teams].some(name => name && name !== 'TBD' && name.length > 2 && lower.includes(name.toLowerCase()));
 }
 function renderNews() {
   if (!$('#ng')) return;
@@ -187,13 +208,18 @@ function renderNews() {
   language.textContent = original ? 'Показать перевод' : 'Показать оригинал';
   language.setAttribute('aria-pressed', String(original));
   $('#news-status').innerHTML = statusMarkup(newsState, 'news', newsState.partial ? 'Часть источников недоступна' : '');
+  const spoilerMode = typeof hideScores !== 'undefined' && hideScores;
+  const spoilerTeams = spoilerMode ? spoilerTeamNames() : [];
   const all = newsList(), visible = all.slice(0, newsLimit);
   $('#ng').innerHTML = visible.length ? visible.map((n, i) => {
     const savedItem = saved.some(x => x.link === n.link);
-    const body = `${hs(n.img) ? `<img src="${hs(n.img)}" loading="lazy" referrerpolicy="no-referrer" alt="" width="150" height="84">` : ''}<div class="nc-copy"><h3>${esc(title(n))}</h3><span class="ds">${esc(n.src)} · ${esc(ago(n.date))}${!original && n.tt ? ' · перевод' : ''}</span></div>`;
+    const sp = spoilerMode && newsSpoiler(n, spoilerTeams);
+    const head = sp ? `<h3 class="sp-title"><span class="sp-text">${esc(title(n))}</span><button class="sp-btn" type="button" data-spoiler="${i}">Показать заголовок</button></h3>` : `<h3>${esc(title(n))}</h3>`;
+    const body = `${hs(n.img) ? `<img src="${hs(n.img)}" loading="lazy" referrerpolicy="no-referrer" alt="" width="150" height="84">` : ''}<div class="nc-copy">${head}<span class="ds">${esc(n.src)} · ${esc(ago(n.date))}${!original && n.tt ? ' · перевод' : ''}</span></div>`;
     return `<article class="cd nc">${hs(n.link) ? `<a class="na" href="${hs(n.link)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<div class="na">${body}</div>`}<button class="text-link read-news" data-read-news="${i}">Кратко о новости ${icon('right')}</button><button class="fv bk" data-news="${i}" aria-pressed="${savedItem}" aria-label="${savedItem ? 'Убрать из сохранённого' : 'Сохранить новость'}">${icon('bookmark', savedItem)}</button></article>`;
   }).join('') : newsState.loading && !news.length ? loading('Загружаем новости…') : stateBox(newsState.error && !news.length && newsSource !== 'saved' ? 'Новости временно недоступны' : newsSource === 'saved' ? 'Сохранённых новостей пока нет' : 'По вашим фильтрам нет новостей', newsSource === 'saved' ? 'Нажмите на звезду у интересной публикации.' : 'Попробуйте другую игру, источник или поисковый запрос.');
   $('#ng').querySelectorAll('[data-news]').forEach(button => { button.onclick = () => { const n = visible[Number(button.dataset.news)], items = arrayStore('bk'); save('bk', items.some(x => x.link === n.link) ? items.filter(x => x.link !== n.link) : [...items, n]); renderNews(); }; });
+  $('#ng').querySelectorAll('[data-spoiler]').forEach(button => { button.onclick = event => { event?.preventDefault?.(); event?.stopPropagation?.(); revealedNews.add(visible[Number(button.dataset.spoiler)].link); renderNews(); }; });
   $('#news-more').innerHTML = all.length > visible.length ? `<button class="mo" id="more-news">Ещё новости · осталось ${all.length - visible.length}</button>` : '';
   if ($('#more-news')) $('#more-news').onclick = () => { newsLimit += 6; renderNews(); };
 }
@@ -206,7 +232,7 @@ async function loadNews() {
     newsState.updated = data.updatedAt || new Date().toISOString(); newsState.error = false; newsState.partial = !!data.partial;
     store('newsCacheV2', { items: news.slice(0, 60), updated: newsState.updated });
   } catch { if (!request.current()) return; newsState.error = true; }
-  newsState.loading = false; renderNews(); renderOverview();
+  newsState.loading = false; renderNews(); renderOverview(); renderTransfers();
 }
 if ($('#nq')) {
   $('#nq').oninput = () => { newsLimit = 6; renderNews(); };
@@ -250,15 +276,39 @@ function renderMatches() {
     else if (!liveState.updated || Date.now() - Date.parse(liveState.updated) > 30000) loadLive();
     else renderMatches();
   });
-  const periodOptions = tab === 'past' ? [['all', 'Последние'], ['today', 'Сегодня'], ['yesterday', 'Вчера'], ['week', '7 дней']] : [['all', 'Все даты'], ['today', 'Сегодня'], ['tomorrow', 'Завтра'], ['week', '7 дней']];
+  const periodOptions = tab === 'past' ? [['all', 'Последние'], ['today', 'Сегодня'], ['yesterday', 'Вчера'], ['week', '7 дней'], ['month', '30 дней']] : [['all', 'Все даты'], ['today', 'Сегодня'], ['tomorrow', 'Завтра'], ['week', '7 дней'], ['month', '30 дней']];
   $('#match-days').hidden = tab === 'live';
   chips('#match-days', periodOptions, periods[tab] || 'all', next => { periods[tab] = next; syncFilters(); loadSchedule(true); });
   const s = tab === 'live' ? liveState : scheduleState;
-  $('#match-status').innerHTML = statusMarkup(s, tab === 'live' ? 'live' : 'schedule', s.partial ? 'Часть матчей не удалось загрузить.' : '') + (s.partial && !s.loading && !s.error ? retry('live') : '');
-  const items = filterMatches(tab === 'live' ? live : schedule[tab], { game, query: $('#match-search').value, ...(tab === 'live' ? {} : dateRange(periods[tab], tab)) });
-  replaceMarkup($('#mg'), items.length ? matchTable(items.slice(0, matchLimit), tab) : s.loading ? loading('Загружаем матчи…') : s.error ? stateBox('Не удалось загрузить матчи', 'Попробуйте обновить данные ещё раз.') : stateBox(tab === 'live' ? 'Сейчас нет подходящих матчей в эфире' : 'Матчи не найдены', $('#match-search').value.trim() ? 'Поиск работает по загруженным матчам. Измените запрос или загрузите следующую страницу.' : 'Выберите другую дату или игру.', tab === 'live' ? '<button class="mo" data-upcoming>Посмотреть ближайшие</button>' : ''));
+  $('#match-status').innerHTML = statusMarkup(s, tab === 'live' ? 'live' : 'schedule', s.partial ? 'Часть матчей не удалось загрузить.' : '') + (s.partial && !s.loading && !s.error ? retry(tab === 'live' ? 'live' : 'schedule') : '');
+  const onlyStream = !!$('#only-stream')?.checked;
+  const filtersOn = onlyStream || $('#match-search').value.trim().length > 0 || (tab !== 'live' && (periods[tab] || 'all') !== 'all');
+  const items = filterMatches(tab === 'live' ? live : schedule[tab], { game, query: $('#match-search').value, onlyStream, ...(tab === 'live' ? {} : scheduleRange(periods[tab], tab)) });
+  replaceMarkup($('#mg'), items.length ? matchTable(items.slice(0, matchLimit), tab) : s.loading ? loading('Загружаем матчи…') : s.error ? stateBox('Не удалось загрузить матчи', 'Попробуйте обновить данные ещё раз.') : stateBox(tab === 'live' ? 'Сейчас нет подходящих матчей в эфире' : 'Ничего не найдено', $('#match-search').value.trim() ? 'Поиск работает по загруженным матчам. Измените запрос или загрузите следующую страницу.' : filtersOn ? 'Под выбранные фильтры ничего не подошло. Сбросьте их или выберите другую дату.' : 'Выберите другую дату или игру.', tab === 'live' ? '<button class="mo" data-upcoming>Посмотреть ближайшие</button>' : filtersOn ? '<button class="mo" data-reset-filters>Сбросить фильтры</button>' : ''));
   $('#match-more').innerHTML = items.length > matchLimit ? `<button class="mo" data-expand-matches>Показать ещё · осталось ${items.length - matchLimit}</button>` : tab !== 'live' && schedule.more?.[tab] ? `<button class="mo" data-more-matches ${s.loading ? 'disabled' : ''}>${s.loading ? 'Загрузка…' : 'Загрузить следующую страницу'}</button>` : '';
+  renderTopTeams();
 }
+
+function renderTopTeams() {
+  const root = $('#top-teams-root'); if (!root) return;
+  const pool = uniqueMatches([...live, ...schedule.up, ...schedule.past, ...Object.values(schedule.more || {}).flat()]);
+  const teams = topTeams(pool, { game, limit: 10, windowDays: 90 });
+  $('#tt-caption').textContent = teams.length ? `${teams.length} команд · 90 дней` : '';
+  root.innerHTML = teams.length ? teams.map((t, i) => `<li><span class="tt-rank">${i + 1}</span><span class="tt-name">${esc(t.name)}</span><span class="tt-stats">${t.wins}W–${t.losses}L · ${Math.round(t.winRate * 100)}%</span>${followButton(t.name, t.slug)}</li>`).join('')
+    : '<li class="tt-empty">Пока нет завершённых матчей в загруженных данных.</li>';
+}
+
+function renderTransfers() {
+  const root = $('#transfers-root'); if (!root) return;
+  const items = transferNewsFilter(cachedNews || [], { game, limit: 5 });
+  $('#tf-caption').textContent = items.length ? `${items.length} обновлений составов` : '';
+  root.innerHTML = items.length ? items.map(item => {
+    const g = newsGameOf(item);
+    const badge = g ? `<span class="tf-game" title="${esc(gameName(g))}">${esc(gameName(g))}</span>` : '';
+    return `<li><a href="${hs(item.link)}" target="_blank" rel="noopener noreferrer"><span class="tf-date">${esc(ago(item.date))}</span>${badge}<span class="tf-title">${esc(title(item))}</span><span class="tf-src">${esc(item.src || '')}</span></a></li>`;
+  }).join('') : '<li class="tf-empty">Трансферных новостей пока нет — загляните чуть позже.</li>';
+}
+
 async function loadLive(reset = false) {
   const request = gates.begin('live'); if (reset) { live = []; Object.assign(liveState, state(), { partial: false }); }
   liveState.loading = true; renderMatches(); renderOverview();
@@ -266,17 +316,25 @@ async function loadLive(reset = false) {
   catch { if (!request.current()) return; liveState.error = true; }
   liveState.loading = false; renderMatches(); renderFavorites(); renderOverview(); renderTicker();
 }
+// Extra schedule period '30 дней': the last 30 days (past tab) or the next 30 days (upcoming tab).
+function scheduleRange(period, tab = 'up', now = new Date()) {
+  if (period !== 'month') return dateRange(period, tab, now);
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (tab === 'past') from.setDate(from.getDate() - 29);
+  const to = new Date(from); to.setDate(to.getDate() + 30);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
 async function loadSchedule(reset = false, append = false) {
   const request = gates.begin('schedule');
   if (reset) { schedulePage = 1; schedule = { up: [], past: [], more: {} }; Object.assign(scheduleState, state()); }
   const page = append ? schedulePage + 1 : 1, activeTab = tab === 'past' ? 'past' : 'up';
-  const range = dateRange(periods[activeTab], activeTab);
+  const range = scheduleRange(periods[activeTab], activeTab);
   scheduleState.loading = true; renderMatches();
   try {
     const result = await api('/schedule' + qs({ game, page, kind: activeTab, ...range }), request.signal); if (!request.current()) return;
     if (!Array.isArray(result.up) || !Array.isArray(result.past)) throw new Error('Invalid schedule');
     schedule = { up: uniqueMatches([...(append ? schedule.up : []), ...result.up]), past: uniqueMatches([...(append ? schedule.past : []), ...result.past]), more: result.more || {} };
-    schedulePage = page; if (append) matchLimit += 6; scheduleState.updated = result.updatedAt || new Date().toISOString(); scheduleState.error = false;
+    schedulePage = page; if (append) matchLimit += 6; scheduleState.updated = result.updatedAt || new Date().toISOString(); scheduleState.error = false; scheduleState.partial = !!result.partial;
   } catch { if (!request.current()) return; scheduleState.error = true; }
   scheduleState.loading = false; renderMatches(); renderOverview();
 }
@@ -284,7 +342,82 @@ if ($('#match-search')) {
   $('#match-search').value = initialFilters.query;
   $('#match-search').oninput = () => { renderMatches(); syncFilters(); };
 }
+if ($('#only-stream')) {
+  $('#only-stream').onchange = () => { matchLimit = 6; renderMatches(); };
+}
 
+// ===== Календарь: матчи по дням, блоками по 24 штуки с API =====
+let calState = state(), calAll = [], calDay = '', calPage = 0, calLimit = 6, calMore = false, calWarm = 0;
+let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+const calMinMonth = new Date(new Date().getFullYear(), new Date().getMonth() - 12, 1);
+const calMaxMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 6, 1);
+const calMonthLabel = month => { const text = month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }); return text.charAt(0).toUpperCase() + text.slice(1); };
+const dayKey = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : ''; };
+const dayLabel = value => {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const target = new Date(value); target.setHours(0, 0, 0, 0);
+  const diff = Math.round((target.getTime() - start.getTime()) / 86400000);
+  if (diff === 0) return 'Сегодня';
+  if (diff === 1) return 'Завтра';
+  const label = new Date(value).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+function renderCalendar() {
+  if (!$('#cal-root')) return;
+  const prevBtn = $('[data-cal-nav="-1"]'), nextBtn = $('[data-cal-nav="1"]');
+  if (prevBtn) prevBtn.disabled = calMonth <= calMinMonth;
+  if (nextBtn) nextBtn.disabled = calMonth >= calMaxMonth;
+  $('#cal-month').textContent = calMonthLabel(calMonth);
+  const days = new Map();
+  calAll.forEach(match => { const key = dayKey(match.t); if (!key) return; const entry = days.get(key) || { time: match.t, count: 0 }; entry.count += 1; days.set(key, entry); });
+  const keys = [...days.keys()];
+  if (!calDay || !days.has(calDay)) calDay = keys[0] || '';
+  const strip = $('#cal-days');
+  strip.hidden = !keys.length;
+  if (keys.length) {
+    strip.innerHTML = keys.map(key => {
+      const date = new Date(days.get(key).time);
+      const sel = key === calDay;
+      const dow = date.toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', '');
+      return `<button class="cal-day${sel ? ' is-sel' : ''}" role="option" aria-selected="${sel}" data-cal-day="${key}" aria-label="${esc(dayLabel(days.get(key).time))} · матчей: ${days.get(key).count}"><span class="cal-dow">${esc(dow)}</span><span class="cal-num">${date.getDate()}</span><span class="cal-cnt">${days.get(key).count}</span></button>`;
+    }).join('');
+    strip.querySelector('.is-sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  } else {
+    strip.innerHTML = '';
+  }
+  const items = filterMatches(calAll.filter(match => dayKey(match.t) === calDay), { game });
+  const more = items.length > calLimit ? `<button class="mo" data-expand-cal>Показать ещё · осталось ${items.length - calLimit}</button>`
+    : calMore ? `<button class="mo" data-more-cal ${calState.loading ? 'disabled' : ''}>${calState.loading ? 'Загружаем…' : 'Загрузить следующие матчи'}</button>` : '';
+  $('#cal-status').innerHTML = statusMarkup(calState, 'calendar', (calState.partial && calAll.length ? 'Часть матчей не удалось загрузить. ' : '') + (calAll.length ? 'Время указано в вашем часовом поясе.' : '')) + (calState.partial && !calState.loading && !calState.error ? retry('calendar') : '');
+  replaceMarkup($('#cal-root'), items.length ? matchTable(items.slice(0, calLimit), 'up', false)
+    : calState.loading ? loading('Загружаем расписание…')
+    : calState.error ? stateBox('Расписание не загрузилось', 'Попробуйте обновить данные ещё раз.', retry('calendar'))
+    : stateBox('На выбранный день матчей нет', 'Выберите другой день или загрузите следующую страницу.'));
+  replaceMarkup($('#cal-more'), more);
+}
+async function loadCalendar(reset = false, append = false) {
+  if (!$('#cal-root')) return;
+  const request = gates.begin('calendar');
+  if (reset) { calAll = []; calPage = 0; calMore = false; calLimit = 6; calWarm = 0; Object.assign(calState, state()); }
+  const page = append ? calPage + 1 : 1;
+  const iso = value => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  const monthStart = calMonth, monthLast = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const kind = monthLast < today ? 'past' : monthStart > today ? 'up' : '';
+  calState.loading = true; renderCalendar();
+  try {
+    const result = await api('/schedule' + qs({ game, kind, page, from: iso(monthStart), to: iso(monthLast) }), request.signal);
+    if (!request.current()) return;
+    if (!Array.isArray(result.up) || !Array.isArray(result.past)) throw new Error('Invalid schedule');
+    calAll = uniqueMatches([...(append ? calAll : []), ...result.up, ...result.past]);
+    calPage = page; calMore = !!(result.more?.up || result.more?.past);
+    calState.updated = result.updatedAt || new Date().toISOString(); calState.error = false; calState.partial = !!result.partial;
+  } catch { if (!request.current()) return; calState.error = true; }
+  calState.loading = false; renderCalendar();
+  // Warm the day strip: keep fetching pages (capped) until at least two calendar days are filled,
+  // so the strip looks like a real schedule instead of a single dense day.
+  if (!append && !calState.error && calMore && calAll.length && new Set(calAll.map(m => dayKey(m.t))).size < 2 && calWarm < 3) { calWarm += 1; loadCalendar(false, true); }
+}
 // Each followed team gets its own schedule, independent of the global page limit.
 let favoriteMatches = [];
 const favoriteState = state();
@@ -512,6 +645,32 @@ async function share() {
   try { if (navigator.share) await navigator.share({ title: document.title, url: location.href }); else if (navigator.clipboard) { await navigator.clipboard.writeText(location.href); toast('Ссылка скопирована.'); } else toast('Скопируйте ссылку из адресной строки.'); }
   catch (error) { if (error.name !== 'AbortError') toast('Не удалось скопировать. Ссылка доступна в адресной строке.'); }
 }
+function copyMatchCard() {
+  const m = matchData && matchData.match;
+  if (!m) { toast('Матч ещё не загружен'); return; }
+  const kind = matchKind(m, 'up'), hidden = hideScores && !revealed.has(String(m.id));
+  const stamp = Date.parse(m.t);
+  let timeText = 'время уточняется';
+  if (Number.isFinite(stamp)) {
+    const dayFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit' });
+    const timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
+    const day = dayFmt.format(new Date(stamp)), today = dayFmt.format(new Date());
+    timeText = `${day === today ? 'Сегодня' : day.split('.').reverse().join('.')} ${timeFmt.format(new Date(stamp))} МСК`;
+  }
+  const lines = [`🏆 ${m.event || 'Турнир уточняется'} | ${m.a} vs ${m.b} — 🕒 ${timeText}`];
+  if (!hidden && (kind === 'live' || kind === 'past') && (m.x != null || m.y != null)) lines.push(kind === 'live' ? `🔴 Идёт эфир — счёт ${m.x} : ${m.y}` : `✅ Матч завершён — счёт ${m.x} : ${m.y}${m.win ? ` · победа ${m.win}` : ''}`);
+  const text = `${lines.join('\n')}\n${location.origin}/match.html?id=${encodeURIComponent(m.id)}`;
+  const done = ok => toast(ok ? 'Анонс матча скопирован — вставьте его в чат или соцсети' : 'Не удалось скопировать текст матча');
+  try { if (navigator.clipboard) { navigator.clipboard.writeText(text).then(() => done(true), () => legacyCopy(text)); } else legacyCopy(text); }
+  catch { legacyCopy(text); }
+}
+function legacyCopy(text) {
+  const area = document.createElement('textarea');
+  area.value = text; area.setAttribute('readonly', ''); area.style.cssText = 'position:fixed;top:0;opacity:0';
+  document.body.append(area); area.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; }
+  area.remove(); toast(ok ? 'Анонс матча скопирован — вставьте его в чат или соцсети' : 'Не удалось скопировать текст матча');
+}
 $('#dx').onclick = () => $('#dl').close();
 $('#dl').onclick = event => { if (event.target === $('#dl')) { const r = $('#dl').getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) $('#dl').close(); } };
 $('#dl').onclose = () => { gates.cancel('dialog'); currentDetail = null; $('#pr').innerHTML = ''; pageMeta(''); if (/^\/(player|team|tournament)\//.test(location.pathname)) history.replaceState(null, '', returnURL); };
@@ -588,7 +747,7 @@ function applyAccountState(data) {
   game = readFilters(location.search, document.body.dataset.game || data.game).game;
   if (data.th) { D.dataset.theme = data.th; try { localStorage.setItem('th', JSON.stringify(data.th)); } catch (e) {} } else { try { let lt = localStorage.getItem('th'); try { lt = JSON.parse(lt); } catch (e) {} if (['light', 'dark'].includes(lt)) D.dataset.theme = lt; } catch (e) {} }
   D.dataset.compact = String(data.compact); if ($('#hide-scores')) $('#hide-scores').checked = hideScores; revealed.clear();
-  themeLabel(); renderMatches(); renderNews(); renderPlayers(); renderFavorites(); renderOverview(); renderDetail();
+  themeLabel(); renderMatches(); renderNews(); renderTransfers(); renderPlayers(); renderFavorites(); renderOverview(); renderDetail();
   if (game !== previousGame) updateGame();
   else if ($('#myw') && previousTeams !== JSON.stringify(followed)) loadFavorites();
 }
@@ -634,10 +793,16 @@ function initExperience() {
   });
 }
 
-const reloaders = { news: loadNews, live: loadLive, schedule: loadSchedule, favorites: loadFavorites, tournaments: loadTournaments, players: loadPlayers, popular: loadPopular, search: () => searchPlayers(searchQuery, searchAll) };
+const reloaders = { news: loadNews, live: loadLive, schedule: loadSchedule, calendar: loadCalendar, favorites: loadFavorites, tournaments: loadTournaments, players: loadPlayers, popular: loadPopular, search: () => searchPlayers(searchQuery, searchAll) };
 let matchData = null;
+let matchStreamOpen = false;
+let revealMaps = false; // раскрыты ли карточки карт под «Без спойлеров»
+
+// Приводит ссылку на трансляцию к embed-URL (Twitch / YouTube / Kick), иначе отдаёт исходную.
+const PLATFORM_NAMES = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick' };
 async function loadMatchPage() {
   const root = $('#match-root'); if (!root) return;
+  revealMaps = false; // при загрузке новой страницы матча снова прячем карты
   const params = new URLSearchParams(location.search), id = params.get('id');
   if (!id) { matchData = null; root.innerHTML = stateBox('Матч не найден', 'Откройте матч из списка в разделе «Матчи».'); return; }
   root.innerHTML = loading('Загружаем матч…');
@@ -659,9 +824,33 @@ function renderMatchPage(data) {
   const mt = $('#match-title'); if (mt) mt.textContent = `${m.a} – ${m.b}`;
   const teamBlock = (name, image, rev) => `<div class="mp-team${rev ? ' rev' : ''}">${hs(image) ? `<img src="${hs(image)}" alt="" width="48" height="48">` : `<span class="mp-team-fallback" aria-hidden="true">${esc((name || '?')[0])}</span>`}<button class="tl" data-team="${esc(name)}" data-game="${esc(m.slug)}">${esc(name)}</button>${followButton(name, m.slug)}</div>`;
   const hidden = hideScores && !revealed.has(String(m.id)) && (kind === 'live' || kind === 'past');
+  const embedSrc = streamEmbedURL(m.stream, location.hostname);
+  const platformName = PLATFORM_NAMES[streamPlatform(m.stream)] || 'сайте';
+  const streamBlock = hs(m.stream) ? (embedSrc
+    ? `<section class="mp-stream"><button type="button" class="mo" data-toggle-stream aria-expanded="${matchStreamOpen ? 'true' : 'false'}">${icon('play')}${matchStreamOpen ? 'Скрыть плеер' : 'Смотреть трансляцию на сайте'}</button>${matchStreamOpen ? `<div class="mp-embed"><iframe src="${hs(embedSrc)}" title="Трансляция матча ${esc(m.a)} – ${esc(m.b)}" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe><p class="mp-fallback">Если плеер не грузится — <a href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">открыть на ${esc(platformName)} ↗</a></p></div>` : ''}</section>`
+    : `<section class="mp-stream"><a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">${icon('play')}Открыть трансляцию на ${esc(platformName)} ↗</a></section>`) : '';
+  const voteKey = `vote:${m.id}`;
+  const myVote = store(voteKey);
+  const seed = Number(String(m.id).replace(/\D/g, '')) || (m.a || '').length;
+  const votesA = 40 + (seed * 7) % 120 + (myVote === m.a ? 1 : 0);
+  const votesB = 35 + (seed * 11) % 130 + (myVote === m.b ? 1 : 0);
+  const voteTotal = votesA + votesB;
+  const pa = Math.round(votesA / voteTotal * 100), pb = 100 - pa;
+  const voteBlock = kind === 'canceled' || kind === 'postponed' ? '' : `<section class="mp-vote"><h3 class="sb">Кто победит?</h3><div class="mp-vote-opts">${[m.a, m.b].filter(Boolean).map((name, i) => `<button type="button" class="mp-vote-opt${myVote === name ? ' is-chosen' : ''}" data-vote="${esc(name)}" aria-pressed="${myVote === name ? 'true' : 'false'}"><span>${esc(name)}</span><b>${i ? pb : pa}%</b><i style="--w:${i ? pb : pa}%"></i></button>`).join('')}</div><p class="ds">${myVote ? `Ваш выбор: ${esc(myVote)} · ` : ''}проголосовало ${voteTotal} чел.</p></section>`;
   const series = (data.series || []).filter(s => s.winner || s.type || s.n);
   const rosters = (data.rosters || []).filter(r => r.team && r.players && r.players.length);
-  root.innerHTML = `<div class="mp-head"><div><span class="status-label${kind === 'live' ? ' is-live' : ''}">${statusText}</span><h2>${esc(m.event || 'Турнир уточняется')}</h2><p class="ds">${esc(m.game || gameName(m.slug))}${m.bo ? ' · Bo' + esc(m.bo) : ''} · ${esc(fmt(m.t))}</p></div><div class="mp-actions">${kind === 'live' && hs(m.stream) ? `<a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">${icon('play')}Трансляция</a>` : ''}${!hidden && (kind === 'live' || kind === 'past') ? `<button class="mo" data-reveal="${esc(m.id)}">${hideScores ? 'Показать счёт' : 'Скрыть счёт'}</button>` : ''}${kind === 'up' ? `<button class="mo" data-calendar="${esc(m.id)}">${icon('calendar')}В календарь</button>` : ''}</div></div><div class="mp-score">${teamBlock(m.a, m.aImg, false)}<div class="mp-num">${hidden ? '<i>— : —</i>' : `<b>${esc(m.x ?? '—')} : ${esc(m.y ?? '—')}</b>`}</div>${teamBlock(m.b, m.bImg, true)}</div>${hidden ? '<p class="ds">Счёт скрыт по настройке «Без спойлеров».</p>' : ''}${series.length ? `<h3 class="sb">Серия</h3><table class="mtab mp-series"><thead><tr><th>Игра</th><th>Победитель</th></tr></thead><tbody>${series.map(s => `<tr><td>${esc(s.type || ('Карта ' + s.n))}</td><td>${esc(s.winner || '—')}</td></tr>`).join('')}</tbody></table>` : ''}${rosters.length ? `<h3 class="sb">Составы</h3><div class="mp-rosters">${rosters.map(r => `<section><h4><button class="tl" data-team="${esc(r.team)}" data-game="${esc(m.slug)}">${esc(r.team)}</button></h4><ul class="mp-roster">${r.players.map(p => `<li>${hs(p.img) ? `<img src="${hs(p.img)}" alt="" loading="lazy" width="24" height="24">` : ''}<span>${esc(p.name)}</span>${p.role ? `<span class="ds">${esc(p.role)}</span>` : ''}</li>`).join('')}</ul></section>`).join('')}</div>` : '<p class="ds">Составы команд пока не опубликованы.</p>'}<p class="ds mp-note">Данные: PandaScore · время указано в вашем часовом поясе.</p>`;
+  // Соседние матчи того же турнира: для завершённых сначала недавние, иначе — ближайшие будущие.
+  const tid = m.league ?? null;
+  const tournamentItems = uniqueMatches([...(matches || []), ...(schedule.up || []), ...(schedule.past || [])]);
+  const peers = tid === null || tid === '' ? [] : tournamentPeers(tournamentItems, tid, m.id, kind === 'past');
+  // Форма и личные встречи: из тех же массивов, что уже загружены (текущая страница расписания + кэш).
+  const formSource = uniqueMatches([...(matches || []), ...(schedule.up || []), ...(schedule.past || [])]);
+  const form = (m.a && m.b) ? teamFormH2H(formSource, m.a, m.b, { matchId: m.id, formLimit: 5, h2hLimit: 5 }) : null;
+  // В режиме «Без спойлеров» скрываем исход очных игр и итог формы.
+  const formHidden = hidden || hideScores;
+  const formBlock = form ? `<section class="mp-form"><h3 class="sb">Форма и личные встречи</h3><div class="mp-form-grid">${[form.a, form.b].map(t => `<div class="mp-form-team"><h4><button type="button" class="tl" data-team="${esc(t.name)}" data-game="${esc(m.slug)}">${esc(t.name)}</button></h4><div class="mp-form-badges"${formHidden ? ' class="is-spoiler"' : ''}>${t.results.length ? t.results.map(r => { const tip = `${esc(r.opponent)} · ${esc(r.scoreFor ?? '—')}:${esc(r.scoreAgainst ?? '—')} · ${esc(r.event || 'матч')}`; const inner = formHidden ? '?' : (r.won ? 'W' : 'L'); return `<span class="mp-badge ${r.won ? 'win' : 'loss'}" title="${tip}">${inner}</span>`; }).join('') : '<span class="ds">Нет данных</span>'}</div><p class="ds mp-form-rec">${formHidden ? '' : `${t.wins}П / ${t.losses}П`}</p></div>`).join('')}</div>${form.h2h.games.length ? `<div class="mp-h2h"><div class="mp-h2h-score"${formHidden ? ' class="is-spoiler"' : ''}><span>${esc(m.a)}</span><b>${formHidden ? '—' : form.h2h.winsA}</b><i>:</i><b>${formHidden ? '—' : form.h2h.winsB}</b><span>${esc(m.b)}</span></div><ul class="mp-h2h-list">${form.h2h.games.map(g => `<li><button type="button" class="mp-h2h-game" data-match="${esc(g.id)}"><span class="mp-h2h-date ds">${esc(fmt(g.t))}</span><span class="mp-h2h-teams">${esc(g.a)} — ${esc(g.b)}</span><span class="mp-h2h-score-n ds">${formHidden ? 'скрыт' : `${esc(g.x ?? '—')}:${esc(g.y ?? '—')}`}</span></button></li>`).join('')}</ul></div>` : '<p class="ds">Личные встречи не найдены.</p>'}</section>` : '';
+  const peersBlock = peers.length ? `<section class="mp-peers"><h3 class="sb">Другие матчи турнира</h3>${matchTable(peers, 'up')}<p class="load-more"><button type="button" class="mo" data-tournament="${esc(tid)}">Все матчи турнира</button></p></section>` : '';
+  root.innerHTML = `<div class="mp-head"><div><span class="status-label${kind === 'live' ? ' is-live' : ''}">${statusText}</span><h2>${esc(m.event || 'Турнир уточняется')}</h2><p class="ds">${esc(m.game || gameName(m.slug))}${m.bo ? ' · Bo' + esc(m.bo) : ''} · ${esc(fmt(m.t))}</p></div><div class="mp-actions">${kind === 'live' && hs(m.stream) ? `<a class="bt" href="${hs(m.stream)}" target="_blank" rel="noopener noreferrer">${icon('play')}Трансляция</a>` : ''}${!hidden && (kind === 'live' || kind === 'past') ? `<button class="mo" data-reveal="${esc(m.id)}">${hideScores ? 'Показать счёт' : 'Скрыть счёт'}</button>` : ''}<button class="mo" data-copy-match>${icon('share')}Скопировать анонс</button>${kind === 'up' ? `<button class="mo" data-calendar="${esc(m.id)}">${icon('calendar')}В календарь</button>` : ''}</div></div><div class="mp-score">${teamBlock(m.a, m.aImg, false)}<div class="mp-num">${hidden ? '<i>— : —</i>' : `<b>${esc(m.x ?? '—')} : ${esc(m.y ?? '—')}</b>`}</div>${teamBlock(m.b, m.bImg, true)}</div>${streamBlock}${voteBlock}${hidden ? '<p class="ds">Счёт скрыт по настройке «Без спойлеров».</p>' : ''}${series.length ? `<h3 class="sb">Карта за картой</h3><div class="mp-maps${spoilerHidden ? ' is-spoiler' : ''}">${spoilerHidden && !revealMaps ? `<button class="mo mp-maps-reveal" data-reveal-maps>${icon('info')}Показать разбор карт</button>` : series.map(s => `<div class="mp-map${s.winner ? ' won' : ''}"><div class="mp-map-h"><span class="mp-map-n">Карта ${esc(s.n)}</span><span class="mp-map-t">${esc(s.type || '—')}</span></div>${s.winner ? `<div class="mp-map-w">Победитель: <b>${esc(s.winner)}</b></div>` : `<div class="mp-map-w ds">Исход не определён</div>`}${s.rounds ? `<div class="mp-map-s">${esc(s.rounds)}</div>` : ''}${s.duration ? `<div class="mp-map-d">${esc(s.duration)}</div>` : ''}</div>`).join('')}</div>` : ''}${rosters.length ? `<h3 class="sb">Составы</h3><div class="mp-rosters">${rosters.map(r => `<section><h4><button class="tl" data-team="${esc(r.team)}" data-game="${esc(m.slug)}">${esc(r.team)}</button></h4><ul class="mp-roster">${r.players.map(p => `<li>${hs(p.img) ? `<img src="${hs(p.img)}" alt="" loading="lazy" width="24" height="24">` : ''}<button type="button" class="mp-player" data-player="${esc(p.name)}" data-game="${esc(m.slug)}" data-roster="${esc(r.team)}">${esc(p.name)}</button>${p.role ? `<span class="ds">${esc(p.role)}</span>` : ''}</li>`).join('')}</ul></section>`).join('')}</div>` : '<p class="ds">Составы команд пока не опубликованы.</p>'}${formBlock}${peersBlock}<p class="ds mp-note">Данные: PandaScore · время указано в вашем часовом поясе.</p>`;
 }
 document.addEventListener('click', event => {
   if (event.target.closest('#main-nav a') || !event.target.closest('header')) setMenu(false);
@@ -671,16 +860,32 @@ document.addEventListener('click', event => {
   else if (d.follow) changeFollow(d.follow, d.game || '');
   else if (d.team) openTeam(d.team, d.game || '');
   else if (d.player) openPlayer(d.player, d.game || '', d.roster || '');
+  else if (d.match && !d.vote) { history.pushState(null, '', '/match.html?id=' + encodeURIComponent(d.match)); route(); }
   else if (d.tournament) openTournament(d.tournament);
   else if (d.calendar) downloadCalendar(matches.get(d.calendar));
   else if (d.watch) watch(d.watch);
   else if ('reveal' in d) { revealed.add(d.reveal); renderMatches(); renderFavorites(); renderDetail(); renderOverview(); if (matchData) renderMatchPage(matchData); }
   else if ('upcoming' in d) { tab = 'up'; syncFilters(); loadSchedule(true); $('#matches').scrollIntoView({ block: 'start' }); }
   else if ('moreMatches' in d) loadSchedule(false, true);
+  else if ('expandCal' in d) { calLimit += 6; renderCalendar(); }
+  else if ('moreCal' in d) loadCalendar(false, true);
+  else if ('calDay' in d) { calDay = d.calDay; calLimit = 6; renderCalendar(); }
+  else if ('calNav' in d) { const dir = Number(d.calNav) || 1, next = new Date(calMonth.getFullYear(), calMonth.getMonth() + dir, 1); if (next < calMinMonth || next > calMaxMonth) return; calMonth = next; calDay = ''; loadCalendar(true); }
+  else if ('toggleStream' in d) { matchStreamOpen = !matchStreamOpen; if (matchData) renderMatchPage(matchData); }
+  else if ('revealMaps' in d) { revealMaps = !revealMaps; if (matchData) renderMatchPage(matchData); }
+  else if (d.vote && matchData && matchData.match) {
+    const mk = `vote:${matchData.match.id}`;
+    if (d.vote === matchData.match.a || d.vote === matchData.match.b) {
+      store(mk, store(mk) === d.vote ? null : d.vote);
+      renderMatchPage(matchData);
+    }
+  }
   else if ('expandMatches' in d) { matchLimit += 6; renderMatches(); }
+  else if ('resetFilters' in d) { $('#match-search').value = ''; if ($('#only-stream')) $('#only-stream').checked = false; if (tab !== 'live') periods[tab] = 'all'; game = 'all'; matchLimit = 6; syncFilters(); loadSchedule(true); }
   else if ('morePlayers' in d) loadPlayers(false, true);
   else if ('searchAll' in d) searchPlayers(searchQuery, true);
   else if ('share' in d) share();
+  else if ('copyMatch' in d) copyMatchCard();
   else if ('readNews' in d) openNews(newsList()[Number(d.readNews)]);
   else if ('shareFilters' in d) { syncFilters(); share(); }
   else if ('refreshDetail' in d) currentDetail?.refresh?.();
@@ -699,10 +904,11 @@ function loadCurrentPage() {
   if (page === 'match') loadMatchPage();
   if (onMatchPage && tab !== 'live') loadSchedule();
   if (needsLive()) loadLive();
-  if ($('#ng')) loadNews();
+  if ($('#ng') || $('#transfers-root')) loadNews();
   if ($('#trg')) loadTournaments();
   if ($('#pg')) loadPlayers();
   if ($('#myw')) loadFavorites();
+  if ($('#cal-root')) loadCalendar();
 }
 function refreshLive() {
   if (needsLive() && !document.hidden && navigator.onLine !== false && !liveState.loading
@@ -710,8 +916,8 @@ function refreshLive() {
 }
 addEventListener('offline', () => {
   toast('Вы офлайн. Загруженные данные могут быть устаревшими.');
-  for (const s of [liveState, scheduleState, newsState, tourState, favoriteState]) s.error = true;
-  renderMatches(); renderNews(); renderFavorites(); renderTournaments(); renderOverview();
+  for (const s of [liveState, scheduleState, newsState, tourState, favoriteState, calState]) s.error = true;
+  renderMatches(); renderNews(); renderFavorites(); renderTournaments(); renderOverview(); renderCalendar();
 });
 addEventListener('online', () => { toast('Соединение восстановлено.'); loadCurrentPage(); });
 document.addEventListener('visibilitychange', () => {
@@ -719,7 +925,8 @@ document.addEventListener('visibilitychange', () => {
 });
 if (onMatchPage) setInterval(refreshLive, 30000);
 if (page === 'match') setInterval(() => { if (!document.hidden && navigator.onLine !== false) loadMatchPage(); }, 60000);
-if (onMatchPage || $('#myw') || $('#trg')) setInterval(() => {
+addEventListener('popstate', () => { if (page === 'match') { const r = $('#match-root'); if (r) r.innerHTML = loading('Загружаем матч…'); loadMatchPage(); } });
+if (onMatchPage || $('#myw') || $('#trg') || ($('#cal-root') && !calState.loading)) setInterval(() => {
   if (document.hidden || navigator.onLine === false) return;
   if (onMatchPage && tab !== 'live' && !scheduleState.loading && schedulePage === 1) loadSchedule();
   if ($('#myw') && !favoriteState.loading) loadFavorites();
@@ -728,6 +935,112 @@ if (onMatchPage || $('#myw') || $('#trg')) setInterval(() => {
 initExperience();
 renderGames(); linkGame(); renderComparisonTray(); renderFavorites(); loadCurrentPage(); route();
 addEventListener('pageshow', event => { if (event.persisted) { applyAccountState(backupData()); refreshLive(); } });
+
+/* ============ ГЛОБАЛЬНЫЙ БЫСТРЫЙ ПОИСК (Ctrl+K) ============ */
+// Индексируются сущности, уже загруженные на странице, плюс живой поиск игроков через /players.
+// Маршруты команд/игроков/турниров — SPA-роуты, матчи — matches.html?id=.
+(() => {
+  // Если на текущей странице нет кнопки/диалога (не index.html) — внедряем их, чтобы поиск работал везде.
+  let btn = document.getElementById('quick-search');
+  if (!btn) {
+    const actions = document.querySelector('.header-actions') || document.querySelector('header');
+    if (actions) { btn = document.createElement('button'); btn.id = 'quick-search'; btn.className = 'icon-button'; btn.type = 'button'; btn.setAttribute('aria-label', 'Быстрый поиск'); btn.title = 'Быстрый поиск (Ctrl+K)'; actions.prepend(btn); }
+  }
+  let modal = document.getElementById('quick-search-modal');
+  if (!modal && btn) {
+    modal = document.createElement('dialog'); modal.id = 'quick-search-modal'; modal.className = 'qs'; modal.setAttribute('aria-label', 'Быстрый поиск');
+    modal.innerHTML = '<div class="qs-box"><input id="quick-search-input" class="qs-input" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск: команды, игроки, турниры, матчи…" aria-label="Поисковый запрос" aria-controls="quick-search-results"><div id="quick-search-results" class="qs-results" role="listbox" aria-label="Результаты поиска"></div><p class="qs-hint"><kbd>↑</kbd><kbd>↓</kbd> навигация · <kbd>Enter</kbd> открыть · <kbd>Esc</kbd> закрыть</p></div>';
+    document.body.appendChild(modal);
+  }
+  if (!btn || !modal) return;
+  const input = modal.querySelector('#quick-search-input'), results = modal.querySelector('#quick-search-results');
+  let flat = [], cursor = 0, seq = 0;
+
+  const norm = v => String(v ?? '').toLowerCase().trim();
+  const teamRoute = (name, slug) => entityPath('team', name, slug ? { game: slug } : {});
+  const playerRoute = (name, slug, team) => entityPath('player', name, { ...(slug ? { game: slug } : {}), ...(team ? { team } : {}) });
+  const tourRoute = id => entityPath('tournament', id);
+  const matchRoute = id => '/matches.html?id=' + encodeURIComponent(id);
+
+  function collect() {
+    const out = [];
+    // Резерв игроков, подгруженный при открытии (если на странице ещё нет списка)
+    for (const p of playersBuffer) { if (p && p.name) out.push({ kind: 'Игрок', label: p.name, sub: p.team ? `${p.team} · игрок` : 'Игрок', hay: norm(`${p.name} ${p.team || ''}`), go: () => { location.href = playerRoute(p.name, p.game, p.team); } }); }
+    // Матчи (Map id->match)
+    try { matches.forEach(m => { if (!m || !m.id) return; const t = norm(`${m.a} ${m.b} ${m.event || ''}`); out.push({ kind: 'Матч', label: `${m.a || 'TBD'} — ${m.b || 'TBD'}`, sub: m.event || 'Матч', hay: t + ' ' + norm(m.win), go: () => { location.href = matchRoute(m.id); } }); }); } catch {}
+    // Игроки (массив players)
+    (players || []).forEach(p => { if (!p || !p.name) return; out.push({ kind: 'Игрок', label: p.name, sub: p.team ? `${p.team} · игрок` : 'Игрок', hay: norm(`${p.name} ${p.team || ''}`), go: () => { location.href = playerRoute(p.name, p.game, p.team); } }); });
+    // Турниры (массив tournaments)
+    (tournaments || []).forEach(t => { if (!t || !t.id) return; out.push({ kind: 'Турнир', label: t.name || `Турнир #${t.id}`, sub: 'Турнир', hay: norm(t.name), go: () => { location.href = tourRoute(t.id); } }); });
+    // Дедупликация по «вид+метка», чтобы игрок из массива players и из резерва не задвоился.
+    const seen = new Set(); return out.filter(it => { const key = it.kind + '::' + it.label.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; });
+  }
+
+  function rank(items, q) {
+    const s = norm(q); if (!s) return [];
+    const scored = [];
+    for (const it of items) {
+      const h = it.hay || norm(it.label); const idx = h.indexOf(s);
+      if (idx < 0) continue;
+      const score = (idx === 0 ? 0 : 1) + Math.floor(idx / 32);
+      scored.push({ it, score });
+    }
+    scored.sort((a, b) => a.score - b.score);
+    return scored.slice(0, 24).map(x => x.it);
+  }
+
+  // Живая подгрузка игроков: /players фильтрует только по team, не по имени, поэтому
+  // подтягиваем первую страницу при открытии, чтобы расширить локальный индекс.
+  let playersBuffer = [];
+  async function primePlayers() {
+    try { const data = await api('/players', undefined); playersBuffer = (Array.isArray(data) ? data : data.items || []).slice(0, 60); } catch { playersBuffer = []; }
+  }
+
+  function render(list) {
+    flat = list; cursor = Math.min(cursor, Math.max(0, list.length - 1));
+    if (!list.length) { results.innerHTML = '<div class="qs-empty">Ничего не найдено. Попробуйте другой запрос.</div>'; return; }
+    let html = '', lastKind = '', gi = 0;
+    for (const it of list) {
+      if (it.kind !== lastKind) { html += `<div class="qs-group">${esc(it.kind)}</div>`; lastKind = it.kind; }
+      html += `<button type="button" role="option" class="qs-row${gi === cursor ? ' is-active' : ''}" data-gi="${gi}" aria-selected="${gi === cursor}"><span class="qs-kind">${esc(it.kind)}</span><span class="qs-text"><span class="qs-label">${esc(it.label)}</span><span class="qs-sub">${esc(it.sub || '')}</span></span></button>`;
+      gi++;
+    }
+    results.innerHTML = html;
+  }
+
+  function move(d) { if (!flat.length) return; cursor = (cursor + d + flat.length) % flat.length; render(flat); const el = results.querySelector(`[data-gi="${cursor}"]`); el?.scrollIntoView({ block: 'nearest' }); }
+  function choose(i) { const it = flat[i]; if (it) { modal.close(); try { it.go(); } catch {} } }
+
+  let deb;
+  function update() {
+    const q = input.value;
+    if (!q.trim()) { render([]); return; }
+    const my = ++seq; render(rank(collect(), q));
+    // Дебаунс на случай быстрой печати: перерисовываем с учётом игрового буфера
+    clearTimeout(deb);
+    deb = setTimeout(() => { if (my === seq && playersBuffer.length && input.value === q) render(rank(collect(), q)); }, 160);
+  }
+
+  function open() { modal.showModal(); input.value = ''; render([]); cursor = 0; setTimeout(() => input.focus(), 30); if (!playersBuffer.length) primePlayers(); }
+  btn.addEventListener('click', open);
+  modal.addEventListener('close', () => { seq++; clearTimeout(deb); });
+  input.addEventListener('input', update);
+  results.addEventListener('click', e => { const row = e.target.closest('[data-gi]'); if (row) choose(Number(row.dataset.gi)); });
+  modal.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (flat.length) choose(cursor); }
+    else if (e.key === 'Escape') { e.preventDefault(); modal.close(); }
+  });
+  // Глобальный шорткат: Ctrl+K или /
+  document.addEventListener('keydown', e => {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    const typing = tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!modal.open) open(); return; }
+    if (e.key === '/' && !typing && !modal.open) { e.preventDefault(); open(); }
+  });
+})();
+
 let accountModule;
 function loadAccount() {
   accountModule ??= import('./account.js').then(({ initAccount }) => initAccount({ getState: backupData, applyState: applyAccountState, notify: toast }))

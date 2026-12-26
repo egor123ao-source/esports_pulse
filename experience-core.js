@@ -3,7 +3,7 @@ const games = new Set(GAMES.map(([key]) => key));
 export function readFilters(search, fallback = 'all') {
   const p = new URLSearchParams(search), game = p.get('game');
   const tab = ['live', 'up', 'past'].includes(p.get('tab')) ? p.get('tab') : 'live';
-  const period = tab !== 'live' && (tab === 'past' ? ['all', 'today', 'yesterday', 'week'] : ['all', 'today', 'tomorrow', 'week']).includes(p.get('period')) ? p.get('period') : 'all';
+  const period = tab !== 'live' && (tab === 'past' ? ['all', 'today', 'yesterday', 'week', 'month'] : ['all', 'today', 'tomorrow', 'week', 'month']).includes(p.get('period')) ? p.get('period') : 'all';
   return { game: games.has(game) ? game : games.has(fallback) ? fallback : 'all', tab, period, query: (p.get('q') || '').slice(0, 100) };
 }
 export function filterSearch({ game = 'all', tab = 'live', period = 'all', query = '' }) {

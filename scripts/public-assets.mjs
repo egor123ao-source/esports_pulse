@@ -14,7 +14,7 @@ export const PUBLIC_ASSETS = new Map([
   ['dynamic-ui.css', 'text/css; charset=utf-8'],
   ['dynamic-ui.js', 'text/javascript; charset=utf-8'],
   ['ep-ui.js', 'text/javascript; charset=utf-8'],
-  ...['match', 'matches', 'favorites', 'news', 'tournaments', 'players', 'guides', 'about', 'privacy', 'cs2', 'dota2', 'valorant', 'lol', 'rocket-league'].map(name => [name + '.html', 'text/html; charset=utf-8']),
+  ...['match', 'matches', 'calendar', 'favorites', 'news', 'tournaments', 'players', 'guides', 'about', 'privacy', 'cs2', 'dota2', 'valorant', 'lol', 'rocket-league'].map(name => [name + '.html', 'text/html; charset=utf-8']),
   ...guides.map(({ file }) => [file, 'text/html; charset=utf-8']),
   ['robots.txt', 'text/plain; charset=utf-8'],
   ['sitemap.xml', 'application/xml; charset=utf-8'],

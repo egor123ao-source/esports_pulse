@@ -73,10 +73,152 @@ export function icon(name, filled = false) {
 export function safeURL(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; }
 }
+/*
+* Stream embed helpers. Twitch only accepts a bare location.hostname (no scheme,
+* no port) as its parent parameter, so tests can pass the hostname explicitly.
+* Anything that cannot be embedded safely returns an empty string and the UI
+* falls back to a plain external link instead of drawing a broken iframe.
+*/
+const parseStreamURL = raw => {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const u = new URL(raw.replaceAll('&amp;', '&'));
+    return u.protocol === 'https:' && !u.username && !u.password ? u : null;
+  } catch { return null; }
+};
+export function streamPlatform(value) {
+  const u = parseStreamURL(value);
+  if (!u) return '';
+  const host = u.hostname.replace(/^(www|m)\./, '');
+  if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) return 'twitch';
+  if (host.endsWith('youtube.com') || host.endsWith('youtu.be') || host.endsWith('youtube-nocookie.com')) return 'youtube';
+  if (host === 'kick.com' || host.endsWith('.kick.com')) return 'kick';
+  return '';
+}
+const cleanParentHost = value => String(value || '').replace(/^https?:\/\//i, '').split('/')[0].split('?')[0].split('#')[0].split(':')[0].trim().toLowerCase();
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,20}$/;
+const KICK_CHANNEL = /^[A-Za-z0-9_-]{2,30}$/;
+const TWITCH_RESERVED = new Set(['videos', 'clips', 'collect', 'embed', 'directory', 'p', 'settings', 'downloads', 'popout', 'messages', 'friends', 'search', 'jobs', 'guild', 'provisions', 'leaderboard', 'drops', 'inventory', 'subscriptions', 'wallet', 'friends', 'manage', 'studio', 'dashboard']);
+export function streamEmbedURL(raw, hostname = '') {
+  const platform = streamPlatform(raw);
+  if (!platform) return '';
+  const u = parseStreamURL(raw);
+  const parent = cleanParentHost(hostname);
+  if (!u || !parent) return '';
+  const segments = u.pathname.split('/').filter(Boolean);
+  if (platform === 'twitch') {
+    if (segments[0] === 'videos' && segments[1] && /^[A-Za-z0-9_-]{2,20}$/.test(segments[1])) return `https://player.twitch.tv/?video=${encodeURIComponent(segments[1])}&parent=${encodeURIComponent(parent)}&muted=true&autoplay=true`;
+    if (!segments[0] || TWITCH_RESERVED.has(segments[0].toLowerCase())) return '';
+    return `https://player.twitch.tv/?channel=${encodeURIComponent(segments[0])}&parent=${encodeURIComponent(parent)}&muted=true&autoplay=true`;
+  }
+  if (platform === 'youtube') {
+    const isShort = u.hostname.replace(/^www\./, '') === 'youtu.be';
+    let id = u.searchParams.get('v') || (isShort ? segments[0] : '');
+    if (!id && (segments[0] === 'live' || segments[0] === 'embed')) id = segments[1] || '';
+    if (!YOUTUBE_ID.test(id || '')) return '';
+    return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0`;
+  }
+  if (segments[0] === 'clips') return '';
+  const channel = segments[0] || '';
+  if (!KICK_CHANNEL.test(channel)) return '';
+  return `https://player.kick.com/${encodeURIComponent(channel)}`;
+}
 export const gameName = game => GAMES.find(([slug]) => slug === game)?.[1] || game || 'Все игры';
 export function matchKind(match, fallback = 'up') {
   const statuses = { running: 'live', finished: 'past', not_started: 'up', canceled: 'canceled', postponed: 'postponed' };
   return statuses[match.status] || (match.win ? 'past' : fallback);
+}
+// Соседние матчи того же турнира для страницы матча: сначала ближайшие будущие,
+// при preferRecent — сначала недавние. Текущий матч, чужие лиги и битые даты отсеиваются.
+export function tournamentPeers(items, leagueId, matchId, preferRecent = false, now = Date.now()) {
+  const same = (items || []).filter(x => String(x.league ?? '') === String(leagueId) && String(x.id) !== String(matchId));
+  const valid = same.filter(x => Number.isFinite(Date.parse(x.t)));
+  const upcoming = valid.filter(x => Date.parse(x.t) >= now).sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const recent = valid.filter(x => Date.parse(x.t) < now).sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+  return (preferRecent ? [...recent, ...upcoming] : [...upcoming, ...recent]).slice(0, 4);
+}
+// Форма команд и личные встречи: по общему массиву матчей считаем последние N игр
+// каждой стороны (W/L + соперник + счёт) и историю очных матчей A против B.
+// Итог — данные для блока на странице матча; текущий матч (matchId) в выборки не попадает.
+export function teamFormH2H(items, teamA, teamB, { matchId = null, formLimit = 5, h2hLimit = 5, now = Date.now() } = {}) {
+  const key = value => String(value ?? '').trim().toLowerCase();
+  const played = (items || []).filter(m => m && m.win && Number.isFinite(Date.parse(m.t)) && Date.parse(m.t) <= now
+    && String(m.id) !== String(matchId));
+  const formFor = team => {
+    const name = key(team);
+    if (!name) return { name: String(team ?? ''), results: [], wins: 0, losses: 0 };
+    const results = played
+      .filter(m => key(m.a) === name || key(m.b) === name)
+      .sort((x, y) => Date.parse(y.t) - Date.parse(x.t))
+      .slice(0, Math.max(0, formLimit))
+      .map(m => {
+        const own = key(m.a) === name;
+        const scoreFor = own ? m.x : m.y;
+        const scoreAgainst = own ? m.y : m.x;
+        return {
+          id: m.id, won: key(m.win) === name,
+          opponent: own ? m.b : m.a,
+          scoreFor: Number.isFinite(Number(scoreFor)) ? Number(scoreFor) : null,
+          scoreAgainst: Number.isFinite(Number(scoreAgainst)) ? Number(scoreAgainst) : null,
+          event: m.event || '', t: m.t, slug: m.slug || ''
+        };
+      });
+    return { name: String(team ?? ''), results, wins: results.filter(r => r.won).length, losses: results.length - results.filter(r => r.won).length };
+  };
+  const nameA = key(teamA), nameB = key(teamB);
+  const games = (nameA && nameB) ? played
+    .filter(m => (key(m.a) === nameA && key(m.b) === nameB) || (key(m.a) === nameB && key(m.b) === nameA))
+    .sort((x, y) => Date.parse(y.t) - Date.parse(x.t))
+    .slice(0, Math.max(0, h2hLimit)) : [];
+  const h2h = { played: games.length, winsA: 0, winsB: 0, draws: 0, games: games.map(m => ({
+    id: m.id, t: m.t, event: m.event || '', slug: m.slug || '', a: m.a, b: m.b, win: m.win,
+    x: m.x, y: m.y, bo: m.bo ?? null
+  })) };
+  games.forEach(m => {
+    const winner = key(m.win);
+    if (winner && winner === nameA) h2h.winsA += 1;
+    else if (winner && winner === nameB) h2h.winsB += 1;
+    else h2h.draws += 1;
+  });
+  return { a: formFor(teamA), b: formFor(teamB), h2h };
+}
+// Топ-10 команд дисциплины: учитываются только завершённые матчи (win задан)
+// за окно windowDays дней от now (0 — без ограничения по времени).
+// Рейтинг: винрейт, затем число побед, затем сыгранность, затем алфавит.
+export function topTeams(items, { game = 'all', limit = 10, minGames = 1, windowDays = 30, now = Date.now() } = {}) {
+  const list = Array.isArray(items) ? items
+    : Object.values(items || {}).flatMap(value => (Array.isArray(value) ? value : (Array.isArray(value?.items) ? value.items : [])));
+  const window = Number(windowDays);
+  const from = window > 0 ? now - window * 86400000 : -Infinity;
+  const norm = value => String(value ?? '').trim().toLowerCase();
+  const teams = new Map();
+  for (const match of list) {
+    if (!match || matchKind(match, 'up') !== 'past') continue;
+    if (game !== 'all' && match.slug !== game) continue;
+    const time = Date.parse(match.t);
+    if (!Number.isFinite(time) || time < from) continue;
+    const winner = norm(match.win);
+    if (!winner) continue;
+    for (const side of ['a', 'b']) {
+      const raw = String(match[side] ?? '').trim();
+      if (!raw || raw === 'TBD') continue;
+      const key = norm(raw);
+      const entry = teams.get(key) || { name: raw, variants: new Map([[raw, 1]]), slug: match.slug || '', played: 0, wins: 0, losses: 0 };
+      entry.variants.set(raw, (entry.variants.get(raw) || 0) + 1);
+      entry.played += 1;
+      if (winner === key) entry.wins += 1; else entry.losses += 1;
+      if (!entry.slug && match.slug) entry.slug = match.slug;
+      teams.set(key, entry);
+    }
+  }
+  return [...teams.values()]
+    .map(({ variants, played, wins, losses, slug, name }) => {
+      const display = [...variants].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0][0];
+      return { name: display, slug, played, wins, losses, winRate: played ? wins / played : 0 };
+    })
+    .filter(team => team.played >= Math.max(0, Number(minGames) || 0))
+    .sort((x, y) => y.winRate - x.winRate || y.wins - x.wins || y.played - x.played || x.name.localeCompare(y.name))
+    .slice(0, Math.max(0, Number(limit) || 10));
 }
 export function dateRange(period, tab = 'up', now = new Date()) {
   if (period === 'all') return {};
@@ -89,10 +231,11 @@ export function dateRange(period, tab = 'up', now = new Date()) {
   end.setDate(end.getDate() + (period === 'week' ? 7 : 1));
   return { from: start.toISOString(), to: new Date(end.getTime() - 1).toISOString() };
 }
-export function filterMatches(matches, { game = 'all', query = '', from, to } = {}) {
+export function filterMatches(matches, { game = 'all', query = '', from, to, onlyStream = false } = {}) {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return matches.filter(m => {
     if (game !== 'all' && m.slug !== game) return false;
+    if (onlyStream && !safeURL(m.stream)) return false;
     const text = `${m.a} ${m.b} ${m.event} ${m.game}`.toLocaleLowerCase();
     if (!terms.every(term => text.includes(term))) return false;
     if (from || to) {
@@ -135,6 +278,44 @@ export function newsMatchesGame(item, game) {
   const categories = Array.isArray(item.categories) ? item.categories : [];
   return newsPatterns[game]?.test([item.src, item.title, item.sum, item.tt, item.ts, ...categories].filter(Boolean).join(' ')) || false;
 }
+// Дисциплина для бейджа новости: сначала явные поля, затем ключевые слова ленты.
+export function newsGameOf(item) {
+  if (!item || typeof item !== 'object') return '';
+  const explicit = typeof item.game === 'string' && item.game ? item.game
+    : Array.isArray(item.games) ? item.games.find(Boolean) : '';
+  if (explicit) return explicit;
+  const categories = Array.isArray(item.categories) ? item.categories : [];
+  const text = [item.src, item.title, item.sum, item.tt, item.ts, ...categories].filter(Boolean).join(' ');
+  return Object.keys(newsPatterns).find(key => newsPatterns[key].test(text)) || '';
+}
+// Ключевые слова трансферной ленты: подписания, замены, ростеры (EN/RU).
+const transferKeywords = /\b(?:join|joins|joined|sign|signs|signed|bench|benches|benched|depart|departs|departed|roster|transfer|transfers|traded|trade|stand-?in|substitute|squad|swap|swaps)\b|переш[ёе]|покинул[аи]?|подписал[аи]?|состав|замен|расстался|вернул/i;
+export function transferNewsFilter(items, { game = 'all', limit = 5, sinceDays = 30, now = Date.now() } = {}) {
+  const window = Number(sinceDays);
+  const from = window > 0 ? now - window * 86400000 : -Infinity;
+  return (Array.isArray(items) ? items : []).filter(item => {
+    if (!item || !newsMatchesGame(item, game)) return false;
+    const categories = Array.isArray(item.categories) ? item.categories : [];
+    const text = [item.title, item.tt, item.sum, item.ts, ...categories].filter(Boolean).join(' ');
+    if (!transferKeywords.test(text)) return false;
+    const time = Date.parse(item.date);
+    return Number.isFinite(time) && time >= from;
+  }).sort((x, y) => Date.parse(y.date) - Date.parse(x.date)).slice(0, Math.max(0, Number(limit) || 5));
+}
+// «Скоро» — ближайшие матчи (upcoming), сгруппированные по датам для календаря.
+export function upcomingByDay(matches, { game = 'all', limit = 30 } = {}) {
+  const list = filterMatches(Array.isArray(matches) ? matches : [], { game, onlyStream: false })
+    .filter(m => matchKind(m, 'up') === 'up' && m.t)
+    .sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const byDay = new Map();
+  for (const match of list) {
+    const day = String(match.t).slice(0, 10);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(match);
+  }
+  return [...byDay.entries()].slice(0, Math.max(0, Number(limit) || 30)).map(([day, items]) => ({ day, items }));
+}
+
 export function createRequestGate() {
   const active = new Map();
   return {

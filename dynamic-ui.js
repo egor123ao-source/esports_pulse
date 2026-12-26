@@ -47,10 +47,10 @@ w.DyMarquee=function(el,speed){var tr=el.querySelector('.dy-marquee-track');if(!
 "use strict";
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/* --- header: fixed => compensate padding + scrolled shadow (keeps outline visible) --- */
+/* --- header: sticky (in flow, no padding compensation) + scrolled shadow --- */
 function fixHeader(){
   const h=document.querySelector('header'); if(!h) return;
-  document.body.style.paddingTop=h.offsetHeight+'px';
+  document.body.style.paddingTop='';
   document.documentElement.style.setProperty('--header-h',h.offsetHeight+'px');
   if(!fixHeader.on){fixHeader.on=()=>h.classList.toggle('dy-scrolled',scrollY>6);addEventListener('scroll',fixHeader.on,{passive:true})}
   fixHeader.on();

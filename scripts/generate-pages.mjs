@@ -65,6 +65,11 @@ const appPages = {
     description: 'Матчи CS2, Dota 2, Valorant, LoL и Rocket League. Смотрите расписание по местному времени, счёт и официальные трансляции.',
     body: discipline + fragment('matches'),
   },
+  calendar: {
+    heading: 'Календарь матчей', title: 'Календарь киберспортивных матчей — расписание по дням',
+    description: 'Расписание матчей CS2, Dota 2, Valorant, League of Legends и Rocket League по дням: время начала, турниры и трансляции. Добавляйте матчи в свой календарь.',
+    body: discipline + '<section class="content-section calendar-section" aria-label="Календарь матчей по дням"><div class="cal-panel"><div class="cal-head"><button class="cal-arrow" data-cal-nav="-1" aria-label="Предыдущие дни">&lsaquo;</button><div class="cal-month" id="cal-month">Календарь</div><button class="cal-arrow" data-cal-nav="1" aria-label="Следующие дни">&rsaquo;</button></div><div class="cal-days" id="cal-days" role="listbox" aria-label="Выбор дня расписания"></div></div>' + status('cal-status') + '<div id="cal-root">' + loading('Загружаем расписание') + '</div><div class="load-more" id="cal-more"></div></section>',
+  },
   favorites: {
     heading: 'Мои команды', title: 'Избранные команды и их матчи',
     description: 'Следите за любимыми командами и смотрите их ближайшие матчи в часовом поясе вашего устройства.', noindex: true,
