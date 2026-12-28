@@ -1,7 +1,7 @@
 // Network-First: свежая статика (HTML/JS/CSS) всегда берётся из сети,
 // кэш — только офлайн-подстраховка. API здесь не кэшируется вовсе:
 // его кэшированием на бэкенде занимается worker.js (см. тесты worker.test.mjs).
-const VERSION = 'ep-v20';
+const VERSION = 'ep-v21';
 const SHELL_CACHE = VERSION;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const SHELL = [

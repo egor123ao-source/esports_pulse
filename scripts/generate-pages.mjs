@@ -52,7 +52,7 @@ for (const p of pages) {
 <body><a class="skip-link" href="#main">Перейти к содержимому</a>${pageHeader}
 <main id="main" class="article-page" tabindex="-1"><nav class="breadcrumbs" aria-label="Хлебные крошки">${crumbTrail}</nav>
 <h1>${e(p.title)}</h1><p class="lead">${e(p.description)}</p>${article}${relatedSection}</main>
-${footer}<script type="module" src="/content.js"></script><script src="/ep-ui.js" defer></script></body></html>`;
+${footer}<script src="/quick-search.js" defer></script><script type="module" src="/content.js"></script><script src="/ep-ui.js" defer></script></body></html>`;
   await writeFile(resolve(root, p.file), html.replace(/^ +<(?:link rel="modulepreload"|script src="\/startup\.js")[^\n]*\n/gm, ''));
 }
 const fragment = name => index.split('<!-- ' + name + ' -->')[1].split('<!-- /' + name + ' -->')[0].trim();
