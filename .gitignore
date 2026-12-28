@@ -35,3 +35,13 @@ ms-playwright/
 .koda/
 .cursor/
 .vscode/
+
+# Артефакты разработки/QA-скриншоты — не часть проекта
+qa-*.png
+stage1-*.png
+qs-*.png
+_prod_qs.js
+_q*.mjs
+audit.js
+stage1-audit.mjs
+committed-app.js.txt
