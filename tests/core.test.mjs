@@ -16,9 +16,15 @@ import {
   toggleTeam,
   teamFormH2H,
   topTeams,
+  MAIN_GAMES,
+  cleanTeamName,
+  popularFromMatches,
   transferNewsFilter,
   tournamentPeers,
   uniqueMatches,
+  DATA_SOURCES,
+  sourcesForGame,
+  topPlayers,
 } from '../app-core.js';
 
 const localTime = (year, month, day, hour = 0, minute = 0, second = 0, ms = 0) =>
@@ -454,4 +460,87 @@ test('transferNewsFilter respects game, limit and unlimited period', () => {
   const all = transferNewsFilter(items, { now, sinceDays: 0, limit: 10 });
   assert.deepEqual(all.map(item => item.id), [1, 2, 3, 4, 7, 6]);
   assert.equal(all.some(item => item.id === 5), false, 'preview news is not a transfer');
+});
+
+test('MAIN_GAMES keeps the five main disciplines plus all', () => {
+  const slugs = MAIN_GAMES.map(([slug]) => slug);
+  assert.ok(slugs.includes('all'));
+  for (const slug of ['csgo', 'dota2', 'valorant', 'lol', 'rl']) assert.ok(slugs.includes(slug), slug);
+  assert.ok(MAIN_GAMES.length >= 6);
+});
+
+test('cleanTeamName normalizes broken team names', () => {
+  assert.equal(cleanTeamName('Team Spirit'), 'Team Spirit');
+  assert.equal(cleanTeamName('  Natus Vincere  '), 'Natus Vincere');
+  assert.equal(cleanTeamName('Virtus.pro'), 'Virtus.pro');
+  assert.equal(cleanTeamName('???'), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+  assert.equal(cleanTeamName('^_^'), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+  assert.equal(cleanTeamName('TBD'), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+  assert.equal(cleanTeamName(null), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+  assert.equal(cleanTeamName(''), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+  assert.equal(cleanTeamName('<empty>'), '\u0411\u0435\u0437 \u043a\u043e\u043c\u0430\u043d\u0434\u044b');
+});
+
+test('popularFromMatches ranks teams by match count and skips junk', () => {
+  const matches = [
+    { a: 'Team Alpha', b: 'Team Beta', aImg: 'a.png', slug: 'csgo', gn: 'CS2' },
+    { a: 'Team Alpha', b: '???', aImg: 'a.png', slug: 'csgo', gn: 'CS2' },
+    { a: 'Team Beta', b: 'Team Gamma', slug: 'dota2', gn: 'Dota 2' },
+    null,
+    { a: null, b: null },
+  ];
+  const result = popularFromMatches([matches]);
+  assert.equal(result.fallback, true);
+  assert.deepEqual(result.players, []);
+  assert.equal(result.teams[0].name, 'Team Alpha');
+  assert.equal(result.teams[0].n, undefined, 'internal counter is stripped');
+  assert.equal(result.teams[0].img, 'a.png');
+  assert.equal(result.teams.length, 4, 'junk excluded, same team in different games counted separately');
+  const names = result.teams.map(team => team.name);
+  assert.equal(names.includes('???'), false);
+  assert.equal(names.filter(name => name === 'Team Beta').length, 2);
+  assert.equal(result.teams.every(team => typeof team.game === 'string' && typeof team.gn === 'string'), true);
+});
+
+test('DATA_SOURCES ships 5+ vetted sources per discipline', () => {
+  const disciplines = ['csgo', 'dota2', 'valorant', 'lol', 'rl'];
+  for (const slug of disciplines) {
+    const list = DATA_SOURCES[slug];
+    assert.ok(Array.isArray(list) && list.length >= 5, `${slug} has 5+ sources`);
+    for (const src of list) {
+      assert.equal(typeof src.name, 'string');
+      assert.ok(src.name.length > 0);
+      assert.ok(src.url.startsWith('https://'), `${slug} source url is https`);
+      assert.equal(typeof src.desc, 'string');
+      assert.equal(typeof src.api, 'boolean');
+    }
+  }
+});
+
+test('sourcesForGame returns the discipline registry list', () => {
+  for (const slug of ['csgo', 'dota2', 'valorant', 'lol', 'rl']) {
+    const list = sourcesForGame(slug);
+    assert.equal(list.length, DATA_SOURCES[slug].length);
+    assert.ok(list.length >= 5);
+  }
+  assert.deepEqual(sourcesForGame('unknown-game'), []);
+});
+
+test('topPlayers picks leaders by rating per discipline', () => {
+  const players = [
+    { name: 's1mple', game: 'csgo', rating: 1.32 },
+    { name: 'ZywOo', game: 'csgo', rating: 1.35 },
+    { name: 'yatoro', game: 'dota2', rating: 71 },
+    { name: 'TenZ', game: 'valorant', rating: 1.21 },
+    { name: 'faker', game: 'lol', rating: 92 },
+    { name: 'scotch', game: 'rl', rating: 1650 },
+    { name: 'broken', game: 'csgo', rating: null },
+    null,
+  ];
+  const cs2 = topPlayers(players, { game: 'csgo', limit: 3 });
+  assert.deepEqual(cs2.map(p => p.name), ['ZywOo', 's1mple', 'broken'], 'sorted by rating desc, junk dropped');
+  assert.equal(topPlayers(players, { game: 'dota2' })[0].name, 'yatoro');
+  assert.equal(topPlayers(players, { game: 'all', limit: 5 }).length, 5, 'all picks top-5 across games');
+  assert.deepEqual(topPlayers(null, { game: 'csgo' }), []);
+  assert.deepEqual(topPlayers([], { game: 'csgo' }), []);
 });

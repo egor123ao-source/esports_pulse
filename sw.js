@@ -1,16 +1,16 @@
 // Network-First: свежая статика (HTML/JS/CSS) всегда берётся из сети,
 // кэш — только офлайн-подстраховка. API здесь не кэшируется вовсе:
 // его кэшированием на бэкенде занимается worker.js (см. тесты worker.test.mjs).
-const VERSION = 'ep-v21';
+const VERSION = 'ep-v27';
 const SHELL_CACHE = VERSION;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const SHELL = [
   '/', '/index.html', '/styles.css', '/tokens.css', '/fonts.css',
-  '/match.html', '/matches.html', '/players.html', '/tournaments.html',
+  '/match.html', '/matches.html', '/players.html', '/rating.html', '/tournaments.html',
   '/news.html', '/guides.html', '/favorites.html', '/about.html', '/privacy.html',
   '/cs2.html', '/dota2.html', '/lol.html', '/valorant.html', '/rocket-league.html',
   '/404.html', '/icon.svg',
-  '/app.js', '/app-core.js', '/experience-core.js', '/editorial-data.js', '/theme.js',
+  '/app.js', '/app-core.js', '/experience-core.js', '/editorial-data.js', '/theme.js', '/rating.js', '/rating-core.js',
   '/dynamic-ui.js', '/dynamic-ui.css', '/ep-ui.js', '/account.js', '/account-store.js', '/content.js',
   '/quick-search.js',
 ];

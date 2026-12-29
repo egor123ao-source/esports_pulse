@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
-import { GAMES, escapeHTML, icon } from '../app-core.js';
+import { GAMES, MAIN_GAMES, escapeHTML, icon } from '../app-core.js';
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const start = source.indexOf('function renderGames()');
@@ -30,7 +30,7 @@ function harness() {
   }
   const get = selector => { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); };
   const context = vm.createContext({
-    $: get, GL: GAMES, esc: escapeHTML, icon, game: 'all',
+    $: get, GL: GAMES, MAIN_GAMES, esc: escapeHTML, icon, game: 'all', searchAll: false,
     document: { addEventListener: (event, handler) => listeners.set(event, handler) },
     chips: (selector, options, selected) => globalSelections.push({ selector, options, selected }),
   });
@@ -43,7 +43,8 @@ test('navigation exposes the supported disciplines through one group of filters'
   const h = harness(); h.context.renderGames();
   const selection = h.globalSelections.at(-1);
   assert.equal(selection.selector, '#global-games');
-  assert.deepEqual(selection.options, GAMES);
+  assert.deepEqual(selection.options, MAIN_GAMES);
+  assert.ok(MAIN_GAMES.length <= GAMES.length, 'the main list is a subset of all disciplines');
   assert.equal(selection.selected, 'all');
   h.context.selectGame('rl');
   assert.equal(h.globalSelections.at(-1).selected, 'rl');

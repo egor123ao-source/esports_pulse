@@ -214,7 +214,7 @@ export function topTeams(items, { game = 'all', limit = 10, minGames = 1, window
   return [...teams.values()]
     .map(({ variants, played, wins, losses, slug, name }) => {
       const display = [...variants].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0][0];
-      return { name: display, slug, played, wins, losses, winRate: played ? wins / played : 0 };
+      return { name: display, slug, played, wins, losses, winRate: played ? wins / played : 0, count: played };
     })
     .filter(team => team.played >= Math.max(0, Number(minGames) || 0))
     .sort((x, y) => y.winRate - x.winRate || y.wins - x.wins || y.played - x.played || x.name.localeCompare(y.name))
@@ -346,4 +346,100 @@ export function calendarEvent(match, now = new Date()) {
     }
     return [...parts, part].join('\r\n');
   }).join('\r\n') + '\r\n';
+}
+
+// Основные дисциплины в UI-списках. R6, Overwatch и COD не ломаются:
+// их slug остаётся в GAMES и в worker'е, просто чипы не мешаются.
+export const MAIN_GAMES = GAMES.filter(([slug]) => slug === 'all' || ['csgo', 'dota2', 'valorant', 'lol', 'rl'].includes(slug));
+
+/* ============ DATA SOURCES REGISTRY (minimum 5 per game) ============ */
+export const DATA_SOURCES = {
+  csgo: [
+    { id: 'hltv', name: 'HLTV.org', url: 'https://www.hltv.org/', desc: 'Мировой лидер по статистике CS2: матчи, новости, rankings команд и игроков', api: false },
+    { id: 'liquipedia-cs', name: 'Liquipedia Counter-Strike', url: 'https://liquipedia.net/counterstrike/Main_Page', desc: 'Вики-энциклопедия по CS2: турниры, команды, игроки', api: true },
+    { id: 'faceit', name: 'FACEIT', url: 'https://www.faceit.com/en/cs2', desc: 'Платформа для рейтинговых матчей CS2 с системой ELO', api: false },
+    { id: 'steam-api', name: 'Steam Web API', url: 'https://developer.valvesoftware.com/wiki/Steam_Web_API', desc: 'Официальный API Valve для статистики и достижений', api: true },
+    { id: 'csstats', name: 'CSStats', url: 'https://csstats.gg/', desc: 'Агрегатор статистики игроков CS2', api: false },
+    { id: 'leetify', name: 'Leetify', url: 'https://leetify.com/', desc: 'AI-аналитика матчей CS2, обзор скилла и проблем', api: false },
+    { id: 'pandascore-cs', name: 'PandaScore CS2', url: 'https://api.pandascore.co/csgo', desc: 'API по матчам, командам, игрокам и лигам CS2', api: true },
+    { id: 'bo3-gg', name: 'Bo3.gg', url: 'https://bo3.gg/', desc: 'Прогнозы и аналитика матчей CS2', api: false },
+  ],
+  dota2: [
+    { id: 'opendota', name: 'OpenDota', url: 'https://www.opendota.com/', desc: 'Открытый REST API: MMR, ранги, статистика игроков и матчей — фундамент калькулятора рейтинга Dota 2', api: true },
+    { id: 'stratz', name: 'Stratz API', url: 'https://www.stratz.com/', desc: 'Расширенная аналитика Dota 2: тренды, мета, профессионалы', api: true },
+    { id: 'liquipedia-dota', name: 'Liquipedia Dota 2', url: 'https://liquipedia.net/dota2/Main_Page', desc: 'Вики по Dota 2: турниры, команды, патчи', api: true },
+    { id: 'valve-dota-api', name: 'Valve Dota 2 WebAPI', url: 'https://developer.valvesoftware.com/wiki/Dota_2_Workshop_Tools/Web_API', desc: 'Официальный API Valve для матчей и игроков', api: true },
+    { id: 'dotabuff', name: 'Dotabuff', url: 'https://www.dotabuff.com/', desc: 'Статистика матчей, рейтинг игроков и героев', api: false },
+    { id: 'pandascore-dota', name: 'PandaScore Dota 2', url: 'https://api.pandascore.co/dota2', desc: 'API по матчам и командам Dota 2', api: true },
+  ],
+  valorant: [
+    { id: 'vlr', name: 'VLR.gg', url: 'https://www.vlr.gg/', desc: 'Главный ресурс по Valorant Esports: матчи, новости, результаты', api: false },
+    { id: 'liquipedia-val', name: 'Liquipedia Valorant', url: 'https://liquipedia.net/valorant/Main_Page', desc: 'Вики по Valorant: турниры, команды, карты', api: true },
+    { id: 'riot-val-api', name: 'Riot Games Valorant API', url: 'https://developer.riotgames.com/', desc: 'Официальный API для аккаунтов, матчей и ранкед', api: true },
+    { id: 'rib-gg', name: 'Rib.gg', url: 'https://www.rib.gg/', desc: 'Статистика игроков и команд Valorant Esports', api: false },
+    { id: 'tracker-gg-val', name: 'Tracker.gg Valorant', url: 'https://tracker.gg/valorant', desc: 'Трекинг матчей и персональной статистики', api: false },
+    { id: 'pandascore-val', name: 'PandaScore Valorant', url: 'https://api.pandascore.co/valorant', desc: 'API по матчам и лигам Valorant', api: true },
+  ],
+  lol: [
+    { id: 'riot-lol-api', name: 'Riot Games LoL API', url: 'https://developer.riotgames.com/', desc: 'Официальный API: матчи, ранкед, Champions, предметы', api: true },
+    { id: 'leaguepedia', name: 'Leaguepedia', url: 'https://lol.fandom.com/', desc: 'Вики-энциклопедия по LoL: команды, игроки, патчи', api: true },
+    { id: 'gol-gg', name: 'Gol.gg', url: 'https://gol.gg/', desc: 'Статистика матчей LoL Esports, draft и performance', api: false },
+    { id: 'oracles-elixir', name: "Oracle's Elixir", url: 'https://oracleselixir.com/', desc: 'Детальная статистика киберспортивных матчей LoL', api: true },
+    { id: 'lol-esports-api', name: 'LoL Esports API', url: 'https://lolesports.com/', desc: 'Официальные данные по LoL Esports', api: false },
+    { id: 'pandascore-lol', name: 'PandaScore LoL', url: 'https://api.pandascore.co/lol', desc: 'API по матчам и лигам LoL', api: true },
+  ],
+  rl: [
+    { id: 'liquipedia-rl', name: 'Liquipedia Rocket League', url: 'https://liquipedia.net/rocketleague/Main_Page', desc: 'Вики по Rocket League Esports: турниры, RLCS, команды', api: true },
+    { id: 'ballchasing', name: 'Ballchasing.com', url: 'https://ballchasing.com/', desc: 'Хранилище и анализ replays Rocket League', api: true },
+    { id: 'octane-gg', name: 'Octane.gg', url: 'https://octane.gg/', desc: 'Статистика и рейтинги Rocket League Esports', api: false },
+    { id: 'shift-rle', name: 'Shift RLE', url: 'https://www.shiftrle.gg/', desc: 'Новости и интел по Rocket League Esports', api: false },
+    { id: 'tracker-gg-rl', name: 'Rocket League Tracker', url: 'https://rocketleague.tracker.network/', desc: 'Трекинг ранга и статистики игроков', api: false },
+    { id: 'pandascore-rl', name: 'PandaScore Rocket League', url: 'https://api.pandascore.co/rl', desc: 'API по матчам Rocket League', api: true },
+  ],
+};
+
+export function sourcesForGame(gameId) {
+  return DATA_SOURCES[gameId] || [];
+}
+
+// Топ игроков по выбранной дисциплине — из базы игроков (rating-core) по рейтингу
+export function topPlayers(players = [], { game = 'all', limit = 5 } = {}) {
+  const list = Array.isArray(players) ? players.filter(Boolean) : [];
+  const filtered = game && game !== 'all'
+    ? list.filter((p) => p.game === game)
+    : list;
+  const sorted = [...filtered].sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
+  return sorted.slice(0, Math.max(1, Number(limit) || 5));
+}
+
+// Приводит к нормальному виду «сломанные» названия команд из APIs:
+// null/пусто, '???', '^_^', '<empty>', 'TBD' и прочий мусор → «Без команды».
+export function cleanTeamName(name) {
+  const value = String(name ?? '').trim();
+  if (!value || value.toUpperCase() === 'TBD' || /^(?:<[^>]*>|[?*.\-^~_\s]+)$/u.test(value) || !/[\p{L}\p{N}]/u.test(value)) return 'Без команды';
+  return value;
+}
+
+// Запасной список «популярных команд» из уже загруженных матчей
+// (live + расписание), когда /popular недоступен. Игроки не выводятся.
+export function popularFromMatches(lists, { game, limit = 10 } = {}) {
+  const groups = Array.isArray(lists) ? lists : Object.values(lists || {});
+  const items = groups.flat().filter(m => m && (m.a || m.b) && (!game || game === 'all' || (m.slug || 'all') === game));
+  const count = new Map();
+  for (const m of items) {
+    for (const [raw, img] of [[m.a, m.aImg], [m.b, m.bImg]]) {
+      const name = cleanTeamName(raw);
+      if (name === 'Без команды') continue;
+      const slug = m.slug || 'all';
+      const key = slug + '|' + name.toLowerCase();
+      const cur = count.get(key) || { name, game: slug, gn: m.gn || gameName(slug), img: img || null, n: 0 };
+      cur.n += 1; if (!cur.img && img) cur.img = img;
+      count.set(key, cur);
+    }
+  }
+  const teams = [...count.values()]
+    .sort((x, y) => y.n - x.n || x.name.localeCompare(y.name, 'ru'))
+    .slice(0, Math.max(1, Number(limit) || 10))
+    .map(({ n, ...team }) => ({ ...team, count: n }));
+  return { teams, players: [], fallback: true, updatedAt: new Date().toISOString() };
 }

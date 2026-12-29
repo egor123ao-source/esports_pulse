@@ -90,6 +90,11 @@ const appPages = {
     description: 'Найдите игрока по нику или названию команды. Откройте состав, доступную статистику и расписание команды.',
     body: discipline + '<section class="content-section" id="players" aria-label="Поиск игроков"><div class="search-tools"><input class="sr" id="q" type="search" placeholder="Ник или команда" aria-label="Поиск игрока или команды" autocomplete="off"><div class="ch stype" id="stype" role="group" aria-label="Тип поиска: игроки или команды"><button type="button" data-stype="player" aria-pressed="true">Игроки</button><button type="button" data-stype="team" aria-pressed="false">Команды</button></div></div><div id="pop" class="pop-wrap" hidden></div>' + status('sh') + '<div id="fv"></div><div id="pg" class="gr">' + loading('Загружаем игроков') + '</div><div id="pm" class="load-more"></div></section>',
   },
+  rating: {
+    heading: 'Мой рейтинг', title: 'Мой обобщённый рейтинг киберспорта — Esports Pulse',
+    description: 'Посчитайте единый индекс скилла от 0 до 100 по CS2, Dota 2, Valorant, League of Legends и Rocket League: автопоиск по OpenDota и FACEIT или ручной калькулятор, карточка-паспорт игрока и обмен рейтингом по ссылке.',
+    body: '<section class="content-section rating-section" aria-label="Калькулятор обобщённого рейтинга"><div id="rating-app"><div class="load-placeholder">Загружаем калькулятор рейтинга…</div></div></section><script type="module" src="/rating.js"></script>',
+  },
   match: {
     heading: 'Матч', title: 'Матч — составы, серия и расписание',
     description: 'Составы команд, счёт по картам и время матча киберспортивной встречи.',

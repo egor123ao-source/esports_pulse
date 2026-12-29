@@ -33,7 +33,7 @@
   <link rel="modulepreload" href="/experience-core.js">
   <link rel="modulepreload" href="/editorial-data.js">
   <noscript><style>.load-placeholder,.spotlight,.discipline-bar{display:none!important}</style></noscript>
-<link rel="stylesheet" href="dynamic-ui.css">
+<link rel="stylesheet" href="/dynamic-ui.css">
 </head>
 <body data-page="home">
   <a class="skip-link" href="#main">Перейти к содержимому</a>
@@ -46,6 +46,7 @@
       <a href="/news.html" data-game-link>Новости</a>
       <a href="/tournaments.html" data-game-link>Турниры</a>
       <a href="/players.html" data-game-link>Игроки</a>
+      <a href="/rating.html" data-game-link>Мой рейтинг</a>
       <a href="/guides.html">Гайды</a>
     </nav>
     <div class="header-actions">
@@ -68,10 +69,20 @@
     <section class="discipline-bar" aria-labelledby="game-label">
       <div class="game-picker">
         <p class="field-label" id="game-label">Дисциплина</p>
-        <div class="ch" id="global-games" role="group" aria-labelledby="game-label"></div>
+        <div class="ch floating-slider" id="global-games" role="group" aria-labelledby="game-label" aria-label="Выбор игры"></div>
       </div>
     </section>
     <!-- /discipline -->
+
+    <!-- data-sources -->
+    <section class="content-section sources-section" aria-labelledby="sources-title">
+      <div class="section-head">
+        <h2 class="st" id="sources-title">Источники данных</h2>
+        <span class="ds" id="sources-caption">Официальные API и статистические ресурсы</span>
+      </div>
+      <div class="source-grid" id="sources-root"><div class="tt-empty">Загружаем…</div></div>
+    </section>
+    <!-- /data-sources -->
 
     <!-- matches -->
     <section class="content-section match-section" aria-labelledby="matches">
@@ -101,6 +112,13 @@
             <span class="ds" id="tt-caption"></span>
           </div>
           <ol class="widget-list" id="top-teams-root"><li class="tt-empty">Загружаем…</li></ol>
+        </div>
+        <div class="widget" aria-labelledby="popular-teams-title">
+          <div class="section-head">
+            <h2 class="st" id="popular-teams-title">Популярные команды</h2>
+            <span class="ds" id="tt-popular-caption"></span>
+          </div>
+          <ul class="widget-list widget-list-popular" id="tt-popular-root"><li class="tt-empty">Загружаем…</li></ul>
         </div>
         <div class="widget" aria-labelledby="transfers-title">
           <div class="section-head">
@@ -148,6 +166,6 @@
   </footer>
   <script src="/quick-search.js" defer></script>
   <script type="module" src="/app.js"></script>
-<script src="dynamic-ui.js" defer></script>
+<script src="/dynamic-ui.js" defer></script>
 </body>
 </html>

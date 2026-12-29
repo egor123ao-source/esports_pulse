@@ -812,3 +812,210 @@ dialog.qs::backdrop { background: var(--overlay); }
 .tf-game { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; color: var(--accent); border: 1px solid var(--accent); border-radius: var(--radius-s); padding: 1px 5px; white-space: nowrap; flex: none; }
 .tf-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tf-src { margin-left: auto; font-size: 11.5px; color: var(--tx-faint); white-space: nowrap; flex: none; }
+.widget-list-popular { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; }
+.widget-list-popular li { margin: 0; }
+.widget-list-popular li:hover { background: transparent; }
+.tt-pop-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: inherit; font-size: 12.5px; font-weight: 600; text-decoration: none; cursor: pointer; transition: border-color .15s, background .15s; }
+.tt-pop-chip:hover { border-color: var(--accent); background: var(--hover, rgba(255, 255, 255, .06)); }
+.tt-pop-chip.followed { border-color: var(--accent); color: var(--accent); }
+.tt-pop-img { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; flex: none; }
+.tt-pop-count { font-size: 11px; font-weight: 700; color: var(--tx-faint); font-variant-numeric: tabular-nums; }
+.tt-pop-chip.followed .tt-pop-count { color: var(--accent); }
+
+/* ===== Мой рейтинг (rating.html + rating.js) ===== */
+.rating-section { padding-block: clamp(1rem, 3vw, 2rem); }
+.rating-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1.1rem; }
+.rating-tab {
+  appearance: none; cursor: pointer; font: inherit; font-weight: 600;
+  padding: .45rem .95rem; border-radius: 999px;
+  color: inherit; background: var(--raised); border: 1px solid var(--bd);
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.rating-tab:hover { border-color: var(--bd-strong); }
+.rating-tab.is-active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.rating-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.rating-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 1rem; align-items: start; }
+.rating-main, .rating-aside { display: grid; gap: .8rem; align-content: start; }
+@media (max-width: 900px) { .rating-layout { grid-template-columns: 1fr; } }
+
+.rating-card {
+  background: var(--cd); border: 1px solid var(--bd); border-radius: 14px;
+  padding: 1rem 1.05rem; box-shadow: 0 8px 24px rgb(0 0 0 / 8%);
+}
+.rating-card-title { margin: 0 0 .65rem; font-size: 1.05rem; }
+.rating-modes-title { margin: 0 0 .5rem; font-size: .95rem; opacity: .85; }
+
+.rating-mode { border: 1px solid var(--bd); border-radius: 10px; padding: .6rem .75rem; margin-bottom: .55rem; background: var(--raised); }
+.rating-mode:last-child { margin-bottom: 0; }
+.rating-mode-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.rating-mode-label { font-weight: 600; }
+.rating-mode-weight { font-size: .78rem; opacity: .7; }
+.rating-mode-value { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.rating-mode-body { display: grid; gap: .4rem; margin-top: .45rem; }
+.rating-mode-hint { font-size: .8rem; opacity: .75; margin: 0; }
+
+.rating-input {
+  width: 100%; font: inherit; color: inherit;
+  background: var(--cd); border: 1px solid var(--bd); border-radius: 8px;
+  padding: .42rem .6rem;
+}
+.rating-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.rating-range { width: 100%; accent-color: var(--accent); }
+.rating-search { display: flex; gap: .5rem; flex-wrap: wrap; align-items: stretch; }
+.rating-search-input { flex: 1 1 220px; }
+.rating-search-hint, .rating-share-note { font-size: .82rem; opacity: .75; margin: .35rem 0 0; }
+.rating-status { min-height: 1.2em; font-size: .85rem; opacity: .8; margin: 0; }
+.rating-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+.rating-actions button {
+  appearance: none; cursor: pointer; font: inherit; font-weight: 600;
+  padding: .45rem .95rem; border-radius: 999px;
+  color: inherit; background: var(--raised); border: 1px solid var(--bd);
+  transition: border-color .18s ease, background-color .18s ease;
+}
+.rating-actions button:hover { border-color: var(--bd-strong); }
+.rating-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Карточка-паспорт */
+.rating-passport-top { display: flex; align-items: center; justify-content: space-between; gap: .9rem; }
+.rating-passport-name { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.rating-passport-game { font-size: .85rem; opacity: .75; margin-top: .15rem; }
+.rating-badge {
+  display: grid; place-items: center; gap: .1rem; text-align: center;
+  min-width: 104px; padding: .6rem .85rem; border-radius: 14px;
+  background: var(--raised); border: 1px solid var(--bd);
+}
+.rating-badge-score { font-size: 2.1rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.rating-badge-scale { font-size: .72rem; opacity: .7; }
+.rating-badge.is-bronze { border-color: #b8763c; } .rating-badge.is-bronze .rating-badge-score { color: #c98a4b; }
+.rating-badge.is-silver { border-color: #8f9aa8; } .rating-badge.is-silver .rating-badge-score { color: #aab4c0; }
+.rating-badge.is-gold { border-color: #c99b2a; } .rating-badge.is-gold .rating-badge-score { color: #e0b23e; }
+.rating-badge.is-platinum { border-color: #4fa3b8; } .rating-badge.is-platinum .rating-badge-score { color: #5fb9cd; }
+.rating-badge.is-diamond { border-color: #5b8def; } .rating-badge.is-diamond .rating-badge-score { color: #7aa4f5; }
+.rating-badge.is-master { border-color: #9a5fe0; } .rating-badge.is-master .rating-badge-score { color: #b07ef0; }
+.rating-badge.is-challenger { border-color: #d94f7e; } .rating-badge.is-challenger .rating-badge-score { color: #ea6d97; }
+.rating-badge.is-pro { border-color: var(--accent); background: var(--accent); }
+.rating-badge.is-pro .rating-badge-score, .rating-badge.is-pro .rating-badge-scale { color: var(--accent-ink); }
+
+.rating-tier { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: .65rem 0 .2rem; }
+.rating-tier-chip {
+  padding: .2rem .65rem; border-radius: 999px; font-size: .8rem; font-weight: 700;
+  background: var(--raised); border: 1px solid var(--bd);
+}
+.rating-tier-chip.is-bronze { color: #c98a4b; border-color: #b8763c; }
+.rating-tier-chip.is-silver { color: #aab4c0; border-color: #8f9aa8; }
+.rating-tier-chip.is-gold { color: #e0b23e; border-color: #c99b2a; }
+.rating-tier-chip.is-platinum { color: #5fb9cd; border-color: #4fa3b8; }
+.rating-tier-chip.is-diamond { color: #7aa4f5; border-color: #5b8def; }
+.rating-tier-chip.is-master { color: #b07ef0; border-color: #9a5fe0; }
+.rating-tier-chip.is-challenger { color: #ea6d97; border-color: #d94f7e; }
+.rating-tier-chip.is-pro { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.rating-tier-meta { font-size: .82rem; opacity: .75; }
+
+/* Прогресс-бары режимов */
+.rating-bars { display: grid; gap: .6rem; margin-top: .7rem; }
+.rating-bar-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; }
+.rating-bar-score { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+.rating-bar-track { height: 8px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--bd) 55%, transparent); }
+.rating-bar-fill { height: 100%; width: 0; border-radius: inherit; background: var(--bd-strong); transition: width .45s ease; }
+.rating-bar-fill.is-filled { background: linear-gradient(90deg, var(--accent), var(--win)); }
+@media (prefers-reduced-motion: reduce) { .rating-bar-fill { transition: none; } .rating-tab, .rating-actions button { transition: none; } }
+
+/* ===== Этап 4: плавающий ползунок дисциплин (главная) ===== */
+.floating-slider {
+  position: sticky; top: 52px; z-index: 90;
+  display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  padding: 6px; margin: 0 0 18px;
+  background: color-mix(in srgb, var(--cd) 86%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--bd); border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+}
+.floating-slider::-webkit-scrollbar { display: none; }
+.floating-slider button {
+  flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 7px 14px; border-radius: 999px; border: 1px solid transparent;
+  font-size: 13px; font-weight: 600; color: var(--tx-muted); white-space: nowrap;
+  background: transparent; transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease;
+}
+.floating-slider button:hover { color: var(--tx); background: var(--hover, rgba(255, 255, 255, .06)); }
+.floating-slider button[aria-pressed="true"] {
+  color: #07120b; border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #9be7ff));
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 40%, transparent);
+  transform: translateY(-1px);
+}
+.floating-slider button img { width: 17px; height: 17px; border-radius: 4px; object-fit: contain; flex: none; }
+.floating-slider button[aria-pressed="true"] img { filter: none; }
+.floating-slider button:not([aria-pressed="true"]) img { filter: grayscale(.5); opacity: .8; }
+@media (prefers-reduced-motion: reduce) {
+  .floating-slider button { transition: none; }
+}
+@media (max-width: 560px) {
+  .floating-slider { border-radius: 14px; gap: 4px; padding: 5px; }
+  .floating-slider button { padding: 6px 10px; font-size: 12px; }
+}
+
+/* ===== Этап 4: лучшие игроки недели ===== */
+.widget-list-players { list-style: none; }
+.widget-list-players li {
+  display: flex; align-items: center; gap: 10px; padding: 7px 2px;
+  border-bottom: 1px solid var(--bd);
+}
+.widget-list-players li:last-child { border-bottom: 0; }
+.widget-list-players .wp-rank {
+  width: 22px; flex: none; text-align: center;
+  font-size: 11.5px; font-weight: 700; color: var(--tx-faint); font-variant-numeric: tabular-nums;
+}
+.widget-list-players li:nth-child(-n+3) .wp-rank { color: var(--accent); }
+.widget-list-players .wp-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.widget-list-players .wp-name:hover { color: var(--accent); text-decoration: underline; }
+.widget-list-players .wp-team { font-size: 11.5px; color: var(--tx-faint); flex: none; }
+.widget-list-players .wp-form { display: flex; gap: 3px; flex: none; }
+.wp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bd-strong); }
+.wp-dot.w { background: var(--accent); }
+.widget-list-players .wp-idx {
+  flex: none; min-width: 30px; text-align: center;
+  font-size: 11.5px; font-weight: 700; color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 999px; padding: 1px 6px; font-variant-numeric: tabular-nums;
+}
+
+/* ===== Этап 4: реестр источников ===== */
+.src-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px; list-style: none; margin: 12px 0 0; padding: 0;
+}
+.source-card {
+  display: flex; flex-direction: column; gap: 4px; height: 100%;
+  padding: 10px 12px; border: 1px solid var(--bd); border-radius: var(--radius-s);
+  background: var(--cd); color: inherit; text-decoration: none;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.source-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.source-card.api { border-left: 3px solid var(--accent); }
+.source-head { display: flex; align-items: center; gap: 6px; }
+.source-name { font-size: 13.5px; font-weight: 700; }
+.source-api {
+  font-size: 9.5px; font-weight: 800; letter-spacing: .06em; color: var(--accent);
+  border: 1px solid var(--accent); border-radius: 999px; padding: 0 5px;
+}
+.source-desc { font-size: 12px; color: var(--tx-muted); line-height: 1.45; flex: 1; }
+.source-link { font-size: 11px; color: var(--tx-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-card:hover .source-link { color: var(--accent); }
+
+/* строка-ссылка на «Мой рейтинг» в ленте трансферов */
+.tf-rating { border-top: 1px solid var(--bd); }
+.tf-rating a { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.tf-rating a:hover { text-decoration: underline; }
+
+/* ===== Этап 4: мобильный стек витрины ===== */
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .layout > .sidebar { display: contents; }
+  .layout .main-col { order: 1; }
+  .layout .sidebar > .cd:first-child { order: 2; }
+  .layout .sidebar > .cd:nth-child(2) { order: 3; }
+  .layout .sidebar > .cd:last-child { order: 4; }
+  .main-col > .cd, .sidebar > .cd { margin-bottom: 12px; }
+}

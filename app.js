@@ -1,4 +1,4 @@
-import { GAMES as GL, escapeHTML as esc, icon, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent, streamEmbedURL, streamPlatform, tournamentPeers, teamFormH2H, transferNewsFilter, topTeams, newsGameOf } from './app-core.js';
+import { GAMES as GL, escapeHTML as esc, icon, safeURL, gameName, matchKind, dateRange, filterMatches, uniqueMatches, normalizeTeams, isFollowed, toggleTeam, newsMatchesGame, createRequestGate, calendarEvent, streamEmbedURL, streamPlatform, tournamentPeers, teamFormH2H, transferNewsFilter, topTeams, newsGameOf, MAIN_GAMES, cleanTeamName, popularFromMatches, DATA_SOURCES, sourcesForGame, topPlayers } from './app-core.js';
 import { readFilters, filterSearch, validateBackup, mergeBackup } from './experience-core.js';
 import { isEsportsArticle, tournamentStatus } from './editorial-data.js';
 
@@ -98,7 +98,8 @@ matchMedia('(prefers-color-scheme:dark)').addEventListener('change', themeLabel)
 function renderGames() {
   const host = $('#global-games');
   if (!host) return;
-  chips('#global-games', GL, game, selectGame);
+  const options = searchAll ? [['popular', 'Популярные'], ...MAIN_GAMES] : MAIN_GAMES;
+  chips('#global-games', options, game, selectGame);
   const selected = host.querySelector('.on');
   if (!selected || host.scrollWidth <= host.clientWidth) return;
   const bounds = host.getBoundingClientRect(), target = selected.getBoundingClientRect();
@@ -119,13 +120,19 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('#main-nav').dataset.open === 'true') { setMenu(false); $('#menu-toggle').focus(); }
 });
 function selectGame(next) {
-  if (game === next) return;
+  const wanted = next === 'popular' && !searchAll ? 'popular' : next;
+  if (game === wanted && (wanted !== 'popular' || searchAll)) return;
+  if (wanted === 'popular') {
+    searchAll = true; game = 'all'; syncFilters();
+    renderGames(); loadSearch();
+    return;
+  }
   game = next; save('game', game); updateGame();
 }
 function updateGame() {
   newsLimit = 6; matchLimit = 6; searchAll = false; syncFilters();
   clearTimeout(searchTimer); gates.cancel('search'); searchQuery = $('#q')?.value.trim() || ''; searchResult = null;
-  renderGames(); linkGame(); renderNews(); renderFavorites();
+  renderGames(); linkGame(); renderNews(); renderFavorites(); renderTransfers(); renderSources();
   if ($('#mg')) {
     gates.cancel('schedule');
     schedulePage = 1; schedule = { up: [], past: [], more: {} }; Object.assign(scheduleState, state());
@@ -287,6 +294,29 @@ function renderMatches() {
   replaceMarkup($('#mg'), items.length ? matchTable(items.slice(0, matchLimit), tab) : s.loading ? loading('Загружаем матчи…') : s.error ? stateBox('Не удалось загрузить матчи', 'Попробуйте обновить данные ещё раз.') : stateBox(tab === 'live' ? 'Сейчас нет подходящих матчей в эфире' : 'Ничего не найдено', $('#match-search').value.trim() ? 'Поиск работает по загруженным матчам. Измените запрос или загрузите следующую страницу.' : filtersOn ? 'Под выбранные фильтры ничего не подошло. Сбросьте их или выберите другую дату.' : 'Выберите другую дату или игру.', tab === 'live' ? '<button class="mo" data-upcoming>Посмотреть ближайшие</button>' : filtersOn ? '<button class="mo" data-reset-filters>Сбросить фильтры</button>' : ''));
   $('#match-more').innerHTML = items.length > matchLimit ? `<button class="mo" data-expand-matches>Показать ещё · осталось ${items.length - matchLimit}</button>` : tab !== 'live' && schedule.more?.[tab] ? `<button class="mo" data-more-matches ${s.loading ? 'disabled' : ''}>${s.loading ? 'Загрузка…' : 'Загрузить следующую страницу'}</button>` : '';
   renderTopTeams();
+  renderPopularTeams();
+}
+
+// «Популярные команды»: из текущей витрины матчей, без новых запросов.
+function popularTeams() {
+  const pool = uniqueMatches([...live, ...schedule.up, ...schedule.past, ...Object.values(schedule.more || {}).flat()]);
+  return popularFromMatches(pool, { game, limit: 10 });
+}
+
+function renderPopularTeams() {
+  const root = $('#tt-popular-root'); if (!root) return;
+  const items = popularTeams();
+  $('#tt-popular-caption').textContent = items.length ? `${items.length} команд в текущей ленте` : '';
+  root.innerHTML = items.length ? items.map(t => `<li><a class="tt-pop-chip" href="team.html?game=${encodeURIComponent(t.game)}&team=${encodeURIComponent(t.name)}"${isFollowed(t.name, t.game) ? ' class="tt-pop-chip followed"' : ''}>${esc(cleanTeamName(t.name))}${t.img ? ` <img class="tt-pop-img" src="${esc(t.img)}" alt="" loading="lazy">` : ''} <span class="tt-pop-count">${t.count}</span></a></li>`).join('') : '<li class="muted">Соберём данные с матчами — загляните позже.</li>';
+  root.querySelectorAll('a.tt-pop-chip').forEach(link => link.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    const team = decodeURIComponent(link.getAttribute('href').split('team=')[1] || '');
+    const gameSlug = decodeURIComponent((link.getAttribute('href').match(/game=([^&]+)/) || [])[1] || 'all');
+    toggleTeam(team, gameSlug);
+    renderPopularTeams();
+    toast(`«${team}» ${isFollowed(team, gameSlug) ? 'в избранном' : 'убрана из избранного'}`);
+  }));
 }
 
 function renderTopTeams() {
@@ -302,11 +332,27 @@ function renderTransfers() {
   const root = $('#transfers-root'); if (!root) return;
   const items = transferNewsFilter(cachedNews || [], { game, limit: 5 });
   $('#tf-caption').textContent = items.length ? `${items.length} обновлений составов` : '';
-  root.innerHTML = items.length ? items.map(item => {
+  const ratingRow = `<li class="tf-rating"><a href="/rating.html${game !== 'all' ? `?game=${encodeURIComponent(game)}` : ''}">${icon('star')}Посмотреть мой рейтинг и формы по ${esc(gameName(game))} →</a></li>`;
+  root.innerHTML = ratingRow + (items.length ? items.map(item => {
     const g = newsGameOf(item);
     const badge = g ? `<span class="tf-game" title="${esc(gameName(g))}">${esc(gameName(g))}</span>` : '';
     return `<li><a href="${hs(item.link)}" target="_blank" rel="noopener noreferrer"><span class="tf-date">${esc(ago(item.date))}</span>${badge}<span class="tf-title">${esc(title(item))}</span><span class="tf-src">${esc(item.src || '')}</span></a></li>`;
-  }).join('') : '<li class="tf-empty">Трансферных новостей пока нет — загляните чуть позже.</li>';
+  }).join('') : '<li class="tf-empty">Трансферных новостей пока нет — загляните чуть позже.</li>');
+}
+
+// Реестр источников данных по дисциплинам (app-core.js → DATA_SOURCES):
+// минимум 5 источников на игру, карточки с прямыми ссылками для проверки данных.
+function renderSources() {
+  const root = $('#sources-root'); if (!root) return;
+  const items = sourcesForGame(game);
+  const all = Object.keys(DATA_SOURCES).reduce((sum, slug) => sum + DATA_SOURCES[slug].length, 0);
+  const cap = $('#sources-caption');
+  if (cap) cap.textContent = game === 'all' ? `Реестр по всем дисциплинам · ${all} источников` : `${gameName(game)} · ${items.length} источника, ${items.filter(s => s.api).length} с API`;
+  root.innerHTML = items.length ? items.map(s => `<a class="source-card${s.api ? ' api' : ''}" href="${esc(safeURL(s.url) || '#')}" target="_blank" rel="noopener noreferrer">
+    <span class="source-head"><span class="source-name">${esc(s.name)}</span>${s.api ? '<span class="source-api">API</span>' : ''}</span>
+    <span class="source-desc">${esc(s.desc)}</span>
+    <span class="source-link">${esc(s.url.replace(/^https?:\/\//, '').replace(/\/$/, ''))} ↗</span>
+  </a>`).join('') : '<div class="tt-empty">Для этой дисциплины источники пока не подключены.</div>';
 }
 
 async function loadLive(reset = false) {
@@ -496,8 +542,8 @@ function playerCard(p) {
   return `<button class="cd pc player-card" data-player="${esc(p.name)}" data-game="${esc(p.game)}" data-roster="${esc(p.team)}"><span class="player-avatar" aria-hidden="true">${hs(p.img) ? `<img src="${hs(p.img)}" data-initial="${esc(initial)}" loading="lazy" alt="" width="40" height="40">` : esc(initial)}</span><span class="player-copy"><b>${esc(p.name)}</b><span class="ds">${esc(p.gn || gameName(p.game))}${p.team ? ' · ' + esc(p.team) : ''}${p.role ? ' · ' + esc(role(p.role)) : ''}</span></span>${icon('right')}</button>`;
 }
 function teamCard(t) {
-  const initial = Array.from(t.name || '?')[0].toUpperCase();
-  return `<button class="cd pc player-card" data-team="${esc(t.name)}" data-game="${esc(t.game)}"><span class="player-avatar" aria-hidden="true">${hs(t.img) ? `<img src="${hs(t.img)}" data-initial="${esc(initial)}" loading="lazy" alt="" width="40" height="40">` : esc(initial)}</span><span class="player-copy"><b>${esc(t.name)}</b><span class="ds">${esc(t.gn || gameName(t.game))} · Команда</span></span>${icon('right')}</button>`;
+  const label = cleanTeamName(t.name); const initial = Array.from(label || '?')[0].toUpperCase();
+  return `<button class="cd pc player-card" title="${esc(label)} · ${esc(t.gn || gameName(t.game))}" data-team="${esc(label)}" data-game="${esc(t.game)}"><span class="player-avatar" aria-hidden="true">${hs(t.img) ? `<img src="${hs(t.img)}" data-initial="${esc(initial)}" loading="lazy" alt="" width="40" height="40">` : esc(initial)}</span><span class="player-copy"><b>${esc(label)}</b><span class="ds">${esc(t.gn || gameName(t.game))} · Команда</span></span>${icon('right')}</button>`;
 }
 function renderPlayers() {
   if (!$('#pg')) return;
@@ -529,8 +575,13 @@ async function loadPopular() {
   try {
     const data = await api('/popular' + qs({ game }), request.signal); if (!request.current()) return;
     if (!Array.isArray(data.teams) || !Array.isArray(data.players)) throw new Error('Invalid popular');
-    popularData = data;
-  } catch { if (!request.current()) return; popularState.error = true; }
+    popularData = data; save('popularCache', data);
+  } catch {
+    if (!request.current()) return;
+    // Fallback: live + schedule matches already loaded, then the last cache.
+    popularData = popularFromMatches([live, schedule.up]) || store('popularCache') || null;
+    popularState.error = !popularData || !popularData.teams || !popularData.teams.length;
+  }
   popularState.loading = false; renderPopular();
 }
 function renderPopular() {
@@ -539,7 +590,7 @@ function renderPopular() {
   host.hidden = !show;
   if (!show) return;
   if (!popularData) { host.innerHTML = popularState.error ? stateBox('Не удалось загрузить популярные команды и игроков', 'Попробуйте ещё раз.', retry('popular')) : loading('Загружаем популярные команды и игроков…'); return; }
-  const chip = (type, item) => `<button type="button" ${type === 'team' ? `data-team="${esc(item.name)}"` : `data-player="${esc(item.name)}"`} data-game="${esc(item.game)}">${hs(item.img) ? `<img src="${hs(item.img)}" alt="" width="18" height="18" loading="lazy">` : esc(Array.from(item.name || '?')[0].toUpperCase())}${esc(item.name)}</button>`;
+  const chip = (type, item) => { const label = type === 'team' ? cleanTeamName(item.name) : String(item.name ?? '').trim() || '?'; return `<button type="button" title="${esc(label)} · ${esc(gameName(item.game))}" ${type === 'team' ? `data-team="${esc(label)}"` : `data-player="${esc(label)}"`} data-game="${esc(item.game)}">${hs(item.img) ? `<img src="${hs(item.img)}" alt="" width="18" height="18" loading="lazy">` : esc(Array.from(label)[0].toUpperCase())}${esc(label)}</button>`; };
   host.innerHTML = [
     popularData.teams.length ? `<div class="ch pop-chips"><span class="ds">Популярные команды</span>${popularData.teams.map(t => chip('team', t)).join('')}</div>` : '',
     popularData.players.length ? `<div class="ch pop-chips"><span class="ds">Популярные игроки</span>${popularData.players.map(p => chip('player', p)).join('')}</div>` : ''
@@ -583,6 +634,7 @@ async function openTeam(name, slug, fromRoute = false) {
   catch { if (request.current()) showDialog(stateBox('Не удалось открыть команду', 'Команда не найдена или данные временно недоступны.', `<button class="mo" data-team="${esc(name)}" data-game="${esc(slug)}">Повторить</button>`), name); }
 }
 async function openPlayer(name, slug, roster, fromRoute = false) {
+  if (!String(name ?? '').trim()) { showDialog(stateBox('Игрок не найден', 'Выберите игрока из списка или воспользуйтесь поиском.')); return; }
   const request = gates.begin('dialog'); currentDetail = null; goEntity(entityPath('player', name, { game: slug, team: roster }), name, fromRoute); showDialog(loading('Загружаем игрока…'), name);
   try { const data = await api('/player' + qs({ name, game: slug, team: roster }), request.signal); if (!request.current()) return; currentDetail = { type: 'player', data }; renderDetail(); }
   catch { if (request.current()) showDialog(stateBox('Не удалось открыть игрока', 'Игрок не найден или данные временно недоступны.', `<button class="mo" data-player="${esc(name)}" data-game="${esc(slug)}" data-roster="${esc(roster)}">Повторить</button>`), name); }
@@ -747,7 +799,7 @@ function applyAccountState(data) {
   game = readFilters(location.search, document.body.dataset.game || data.game).game;
   if (data.th) { D.dataset.theme = data.th; try { localStorage.setItem('th', JSON.stringify(data.th)); } catch (e) {} } else { try { let lt = localStorage.getItem('th'); try { lt = JSON.parse(lt); } catch (e) {} if (['light', 'dark'].includes(lt)) D.dataset.theme = lt; } catch (e) {} }
   D.dataset.compact = String(data.compact); if ($('#hide-scores')) $('#hide-scores').checked = hideScores; revealed.clear();
-  themeLabel(); renderMatches(); renderNews(); renderTransfers(); renderPlayers(); renderFavorites(); renderOverview(); renderDetail();
+  themeLabel(); renderMatches(); renderNews(); renderTransfers(); renderPlayers(); renderFavorites(); renderOverview(); renderDetail(); renderSources();
   if (game !== previousGame) updateGame();
   else if ($('#myw') && previousTeams !== JSON.stringify(followed)) loadFavorites();
 }
@@ -903,6 +955,9 @@ function loadCurrentPage() {
   if (legacyRedirect) return;
   if (page === 'match') loadMatchPage();
   if (onMatchPage && tab !== 'live') loadSchedule();
+  // На главной вкладка «В эфире» не грузит расписание, но виджеты «Топ команд»
+  // и «Популярные команды» живут на тех же данных — подтягиваем его один раз в фоне.
+  else if ($('#tt-popular-root') && !scheduleState.loading && !schedule.up.length && !schedule.past.length) loadSchedule();
   if (needsLive()) loadLive();
   if ($('#ng') || $('#transfers-root')) loadNews();
   if ($('#trg')) loadTournaments();
@@ -933,7 +988,7 @@ if (onMatchPage || $('#myw') || $('#trg') || ($('#cal-root') && !calState.loadin
   if ($('#trg') && !tourState.loading) loadTournaments();
 }, 300000);
 initExperience();
-renderGames(); linkGame(); renderComparisonTray(); renderFavorites(); loadCurrentPage(); route();
+renderGames(); linkGame(); renderComparisonTray(); renderFavorites(); renderSources(); loadCurrentPage(); route();
 addEventListener('pageshow', event => { if (event.persisted) { applyAccountState(backupData()); refreshLive(); } });
 
 // Глобальный поиск живёт в отдельном quick-search.js, который подключается на всех HTML-страницах.

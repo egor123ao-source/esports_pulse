@@ -33,7 +33,7 @@
   <link rel="modulepreload" href="/experience-core.js">
   <link rel="modulepreload" href="/editorial-data.js">
   <noscript><style>.load-placeholder,.spotlight,.discipline-bar{display:none!important}</style></noscript>
-<link rel="stylesheet" href="dynamic-ui.css">
+<link rel="stylesheet" href="/dynamic-ui.css">
 </head>
 <body data-page="calendar">
   <a class="skip-link" href="#main">Перейти к содержимому</a>
@@ -46,6 +46,7 @@
       <a href="/news.html" data-game-link>Новости</a>
       <a href="/tournaments.html" data-game-link>Турниры</a>
       <a href="/players.html" data-game-link>Игроки</a>
+      <a href="/rating.html" data-game-link>Мой рейтинг</a>
       <a href="/guides.html">Гайды</a>
     </nav>
     <div class="header-actions">
@@ -60,7 +61,7 @@
   <main id="main" class="section-page" tabindex="-1"><nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/">Главная</a><span aria-hidden="true">/</span><span>Календарь матчей</span></nav><div class="page-heading"><h1>Календарь матчей</h1><p>Расписание матчей CS2, Dota 2, Valorant, League of Legends и Rocket League по дням: время начала, турниры и трансляции. Добавляйте матчи в свой календарь.</p></div><noscript><p>Для обновления данных включите JavaScript.</p></noscript><section class="discipline-bar" aria-labelledby="game-label">
       <div class="game-picker">
         <p class="field-label" id="game-label">Дисциплина</p>
-        <div class="ch" id="global-games" role="group" aria-labelledby="game-label"></div>
+        <div class="ch floating-slider" id="global-games" role="group" aria-labelledby="game-label" aria-label="Выбор игры"></div>
       </div>
     </section><section class="content-section calendar-section" aria-label="Календарь матчей по дням"><div class="cal-panel"><div class="cal-head"><button class="cal-arrow" data-cal-nav="-1" aria-label="Предыдущие дни">&lsaquo;</button><div class="cal-month" id="cal-month">Календарь</div><button class="cal-arrow" data-cal-nav="1" aria-label="Следующие дни">&rsaquo;</button></div><div class="cal-days" id="cal-days" role="listbox" aria-label="Выбор дня расписания"></div></div><div class="status-line" id="cal-status" role="status"></div><div id="cal-root"><div class="load-placeholder">Загружаем расписание…</div></div><div class="load-more" id="cal-more"></div></section></main>
 
@@ -85,6 +86,6 @@
   </footer>
   <script src="/quick-search.js" defer></script>
   <script type="module" src="/app.js"></script>
-<script src="dynamic-ui.js" defer></script>
+<script src="/dynamic-ui.js" defer></script>
 </body>
 </html>

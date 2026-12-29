@@ -202,9 +202,35 @@
     try { data = getLive() || {}; } catch (e) { return out; }
     var g = gameParam();
 
+    // Команды собираем локально: из data.teams (если провайдер их отдаёт) и из пар
+    // участников матчей — чтобы «Spirit», «NAVI», «FURIA» сразу попадали в группу
+    // «Команды» ещё до ответа сервера.
+    var teamsSeen = {};
+    function addTeam(name, slug, gameName) {
+      var nm = String(name || '').trim();
+      if (!/[a-zа-яё0-9]/i.test(nm)) return; // отбрасываем мусор типа "^-^"
+      var key = norm(nm);
+      if (key.length < 2 || teamsSeen[key]) return;
+      if (g && slug && norm(slug) !== g) return;
+      teamsSeen[key] = true;
+      out.push({
+        group: 'team', kindLabel: 'Команда',
+        title: nm,
+        sub: gameName || '',
+        href: '/team/' + encodeURIComponent(nm) + (slug ? '?game=' + encodeURIComponent(slug) : '')
+      });
+    }
+
+    var teamsArr = Array.isArray(data.teams) ? data.teams : [];
+    teamsArr.forEach(function (t) {
+      if (!t || !t.name || norm(t.name).indexOf(q) < 0) return;
+      addTeam(t.name, t.slug || t.game, t.gameName || t.game || '');
+    });
+
     var matches = Array.isArray(data.matches) ? data.matches : [];
     matches.forEach(function (m) {
       if (!m || !m.a || !m.b) return;
+      if (g && m.slug && norm(m.slug) !== g) return;
       var hay = norm(m.a) + ' ' + norm(m.b) + ' ' + norm(m.event);
       if (hay.indexOf(q) < 0) return;
       var score = m.win != null ? String(m.win) : '';
@@ -214,6 +240,8 @@
         sub: (m.event || 'Турнир уточняется') + (score ? ' · ' + score : ''),
         href: '/matches.html?id=' + encodeURIComponent(m.id || '')
       });
+      addTeam(m.a, m.slug, m.game);
+      addTeam(m.b, m.slug, m.game);
     });
 
     var players = Array.isArray(data.players) ? data.players : [];
